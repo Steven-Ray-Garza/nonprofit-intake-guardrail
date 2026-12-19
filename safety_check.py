@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""1-Command Local Security & Hygiene Verifier (repo-wide, v1.2.1).
+
+Static checks only. They support a narrow claim: the audited source contains none of the
+prohibited constructs listed below. They do not sandbox the interpreter, prove absence of
+data egress by a person, or detect every obfuscation technique.
+
+Checks:
+  1. Every .py file in the repository: stdlib-only imports, no network/process modules
+     (subprocess is permitted only under tests/ and evals/), no eval/exec/__import__/compile,
+     no importlib/builtins/runpy/pickle/marshal, no getattr-style lookups of builtins,
+     no os.system/os.popen/os.exec*/os.spawn* calls.
+  2. core/intake_guardrail.py: every json.loads uses parse_float=Decimal.
+  3. core/intake_record.schema.json parses, declares Draft 2020-12, and its property list matches
+     ALLOWED_TOP_LEVEL_FIELDS in core/intake_guardrail.py.
+  4. skills/*/SKILL.md: exactly the allowed frontmatter fields, name matches the directory,
+     description within limits, no angle brackets, no allowed-tools, under 200 lines.
+  5. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
+     the first 30 lines when longer than 100 lines; JSON files parse.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import re
+import sys
+
+NETWORK_MODULES = {
+    "socket", "http", "urllib", "ssl", "ftplib", "smtplib", "poplib", "imaplib", "telnetlib",
+    "xmlrpc", "asyncio", "multiprocessing", "ctypes", "webbrowser", "requests", "httpx",
+    "aiohttp", "anthropic", "openai", "socketserver", "wsgiref",
+}
+PROCESS_MODULES = {"subprocess"}
+OBFUSCATION_MODULES = {"importlib", "builtins", "runpy", "pickle", "marshal"}
+BANNED_CALLS = {"eval", "exec", "__import__", "compile"}
+LOOKUP_CALLS = {"getattr", "setattr", "delattr"}
+SENSITIVE_NAMES = {"__builtins__", "__import__", "eval", "exec", "compile", "builtins", "importlib"}
+OS_BANNED_ATTRS = {"system", "popen", "startfile", "fork", "forkpty", "kill"}
+SUBPROCESS_ALLOWED_DIRS = ("tests", "evals")
+STDLIB = set(getattr(sys, "stdlib_module_names", ()))
+LOCAL_MODULES = {"intake_guardrail", "safety_check"}
+SKIP_DIRS = {".git", "__pycache__"}
+SKILL_FIELDS = {"name", "description", "license", "compatibility", "metadata"}
+
+
+def repo_files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*") if p.is_file() and not (set(p.relative_to(root).parts) & SKIP_DIRS) and p.suffix != ".pyc")
+
+
+def subprocess_allowed(path: Path, root: Path) -> bool:
+    parts = path.relative_to(root).parts
+    return bool(parts) and parts[0] in SUBPROCESS_ALLOWED_DIRS
+
+
+def audit_python(path: Path, root: Path) -> list[str]:
+    rel = path.relative_to(root).as_posix()
+    errors: list[str] = []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+    except SyntaxError as exc:
+        return [f"{rel}: syntax error ({exc.msg})"]
+
+    def check_module(name: str) -> None:
+        top = name.split(".")[0]
+        if top in NETWORK_MODULES:
+            errors.append(f"{rel}: banned network import '{top}'")
+        elif top in PROCESS_MODULES and not subprocess_allowed(path, root):
+            errors.append(f"{rel}: banned process import '{top}' (allowed only under tests/ and evals/)")
+        elif top in OBFUSCATION_MODULES:
+            errors.append(f"{rel}: banned obfuscation-capable import '{top}'")
+        elif STDLIB and top not in STDLIB and top not in LOCAL_MODULES:
+            errors.append(f"{rel}: non-stdlib import '{top}'")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                check_module(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                errors.append(f"{rel}: relative import forbidden for standalone portability")
+            elif node.module:
+                check_module(node.module)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in BANNED_CALLS:
+                errors.append(f"{rel}: banned dynamic call '{func.id}'")
+            if isinstance(func, ast.Name) and func.id in LOOKUP_CALLS:
+                for arg in node.args:
+                    if (isinstance(arg, ast.Name) and arg.id in SENSITIVE_NAMES) or (
+                        isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value in SENSITIVE_NAMES
+                    ):
+                        errors.append(f"{rel}: obfuscated builtin lookup via {func.id}()")
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "os":
+                if func.attr in OS_BANNED_ATTRS or func.attr.startswith(("exec", "spawn")):
+                    errors.append(f"{rel}: banned os process call 'os.{func.attr}'")
+        elif isinstance(node, ast.Attribute) and node.attr in {"__builtins__", "__import__"}:
+            errors.append(f"{rel}: banned attribute access '{node.attr}'")
+        elif isinstance(node, ast.Name) and node.id == "__builtins__":
+            errors.append(f"{rel}: banned name '__builtins__'")
+    return errors
+
+
+def audit_decimal_parse(path: Path, root: Path) -> list[str]:
+    rel = path.relative_to(root).as_posix()
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    loads_calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "loads"
+    ]
+    if not loads_calls:
+        return [f"{rel}: no json.loads call found"]
+    errors = []
+    for call in loads_calls:
+        ok = any(
+            kw.arg == "parse_float" and isinstance(kw.value, ast.Name) and kw.value.id == "Decimal"
+            for kw in call.keywords
+        )
+        if not ok:
+            errors.append(f"{rel}: json.loads at line {call.lineno} missing parse_float=Decimal")
+    return errors
+
+
+def declared_fields(path: Path) -> list[str] | None:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "ALLOWED_TOP_LEVEL_FIELDS" for t in node.targets):
+            try:
+                return list(ast.literal_eval(node.value))
+            except (ValueError, SyntaxError):
+                return None
+    return None
+
+
+def audit_schema(root: Path) -> list[str]:
+    schema_path = root / "core" / "intake_record.schema.json"
+    if not schema_path.exists():
+        return ["core/intake_record.schema.json: missing"]
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"core/intake_record.schema.json: invalid JSON ({exc.msg})"]
+    errors = []
+    if schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
+        errors.append("core/intake_record.schema.json: must declare Draft 2020-12 $schema")
+    if schema.get("additionalProperties") is not False:
+        errors.append("core/intake_record.schema.json: additionalProperties must be false (documentation contract)")
+    code_fields = declared_fields(root / "core" / "intake_guardrail.py")
+    if code_fields is None:
+        errors.append("core/intake_guardrail.py: ALLOWED_TOP_LEVEL_FIELDS not found or not a literal")
+    elif sorted(code_fields) != sorted(schema.get("properties", {})):
+        errors.append("core/intake_record.schema.json: properties do not match ALLOWED_TOP_LEVEL_FIELDS")
+    return errors
+
+
+def parse_frontmatter(text: str) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    lines = text.split("\n")
+    if not lines or lines[0] != "---":
+        return {}, ["must start with '---'"]
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return {}, ["unterminated frontmatter"]
+    fields: dict = {}
+    i = 1
+    while i < end:
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        if line.startswith((" ", "\t")) or ":" not in line:
+            errors.append(f"malformed frontmatter line {i + 1}")
+            i += 1
+            continue
+        key, rest = line.split(":", 1)
+        key, rest = key.strip(), rest.strip()
+        if key == "metadata":
+            meta = {}
+            i += 1
+            while i < end and (lines[i].startswith("  ") or not lines[i].strip()):
+                if lines[i].strip():
+                    mk, _, mv = lines[i].strip().partition(":")
+                    mv = mv.strip()
+                    if not (len(mv) >= 2 and mv[0] == '"' and mv[-1] == '"'):
+                        errors.append(f"metadata value for {mk.strip()!r} must be a double-quoted string")
+                    meta[mk.strip()] = mv.strip('"')
+                i += 1
+            fields["metadata"] = meta
+            continue
+        fields[key] = rest.strip('"')
+        i += 1
+    return fields, errors
+
+
+def audit_skills(root: Path) -> list[str]:
+    errors: list[str] = []
+    skills_dir = root / "skills"
+    if not skills_dir.is_dir():
+        return ["skills/: missing"]
+    for sdir in sorted(d for d in skills_dir.iterdir() if d.is_dir()):
+        md = sdir / "SKILL.md"
+        rel = md.relative_to(root).as_posix()
+        if not md.exists():
+            errors.append(f"{rel}: missing")
+            continue
+        text = md.read_text(encoding="utf-8")
+        if len(text.splitlines()) >= 200:
+            errors.append(f"{rel}: must be under 200 lines")
+        fields, fm_errors = parse_frontmatter(text)
+        errors.extend(f"{rel}: {e}" for e in fm_errors)
+        unexpected = set(fields) - SKILL_FIELDS
+        if unexpected:
+            errors.append(f"{rel}: unexpected frontmatter fields {sorted(unexpected)}")
+        if "allowed-tools" in fields:
+            errors.append(f"{rel}: experimental allowed-tools is not permitted")
+        name = fields.get("name", "")
+        if name != sdir.name or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or len(name) > 64:
+            errors.append(f"{rel}: name must equal the directory name and be lowercase-hyphen, at most 64 chars")
+        desc = fields.get("description", "")
+        if not desc or len(desc) > 1024 or "<" in desc or ">" in desc:
+            errors.append(f"{rel}: description must be 1-1024 chars with no angle brackets")
+        if fields.get("license") != "Apache-2.0":
+            errors.append(f"{rel}: license must be Apache-2.0")
+        compat = fields.get("compatibility", "")
+        if not compat or len(compat) > 500:
+            errors.append(f"{rel}: compatibility must be 1-500 chars")
+        if not isinstance(fields.get("metadata"), dict) or not fields["metadata"]:
+            errors.append(f"{rel}: metadata must be a non-empty flat string map")
+    return errors
+
+
+def check_text_hygiene(root: Path) -> tuple[int, list[str]]:
+    checked = 0
+    errors: list[str] = []
+    for path in repo_files(root):
+        raw = path.read_bytes()
+        checked += 1
+        rel = path.relative_to(root).as_posix()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"{rel}: UTF-8 BOM detected")
+        if b"\r" in raw:
+            errors.append(f"{rel}: CRLF/CR detected (LF required)")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(f"{rel}: invalid UTF-8 ({exc})")
+            continue
+        if not text.isascii():
+            errors.append(f"{rel}: non-ASCII characters detected")
+        if path.suffix == ".md":
+            lines = text.splitlines()
+            if len(lines) > 100 and "## Table of Contents" not in "\n".join(lines[:30]):
+                errors.append(f"{rel}: >100 lines without '## Table of Contents' in first 30 lines")
+        if path.suffix == ".json":
+            try:
+                json.loads(text)
+            except json.JSONDecodeError as exc:
+                errors.append(f"{rel}: invalid JSON ({exc.msg})")
+    return checked, errors
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parent
+    errors: list[str] = []
+    py_files = [p for p in repo_files(root) if p.suffix == ".py"]
+    for path in py_files:
+        errors.extend(audit_python(path, root))
+    guardrail = root / "core" / "intake_guardrail.py"
+    if guardrail.exists():
+        errors.extend(audit_decimal_parse(guardrail, root))
+    else:
+        errors.append("core/intake_guardrail.py: missing")
+    errors.extend(audit_schema(root))
+    errors.extend(audit_skills(root))
+    checked, hygiene = check_text_hygiene(root)
+    errors.extend(hygiene)
+    report = {
+        "status": "PASS" if not errors else "FAIL",
+        "files_checked": checked,
+        "python_files_audited": [p.relative_to(root).as_posix() for p in py_files],
+        "offline_zero_network_verified": not any("banned" in e or "non-stdlib" in e for e in errors),
+        "error_count": len(errors),
+        "errors": errors,
+    }
+    print(json.dumps(report, indent=2))
+    return 0 if not errors else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
