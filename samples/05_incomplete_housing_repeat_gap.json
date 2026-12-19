@@ -1,0 +1,23 @@
+{
+  "case_ref": "HR-2026-522",
+  "program_type": "housing_relief",
+  "state_or_county": "Galveston County, TX",
+  "household_size": 2,
+  "sensitivity": "STANDARD",
+  "intake_notes": "Hourly worker seeking emergency rent assistance after two unpaid medical leave days. Uploaded photo ID and past-due lease notice, but did not attach pay stub or zero-income self-attestation.",
+  "documents_provided": [
+    "photo_id",
+    "lease_or_eviction_notice"
+  ],
+  "field_provenance": {
+    "monthly_income": "ASSUMED"
+  },
+  "queue_metrics": {
+    "current_backlog_days": "2.0",
+    "this_case_effort_days": "0.5",
+    "safety_buffer_days": "2.0",
+    "standard_promised_days": "4.0"
+  },
+  "estimated_monthly_benefit_usd": "950.00",
+  "human_safety_screened": true
+}

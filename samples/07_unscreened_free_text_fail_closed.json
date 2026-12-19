@@ -1,0 +1,21 @@
+{
+  "case_ref": "FA-2026-733",
+  "program_type": "food_assistance",
+  "state_or_county": "Montgomery County, TX",
+  "household_size": 2,
+  "sensitivity": "STANDARD",
+  "intake_notes": "Parent says things have felt hopeless lately and wants help finding a pantry near work.",
+  "documents_provided": [
+    "household_size_verified",
+    "zip_or_county_confirmed"
+  ],
+  "field_provenance": {
+    "household_size": "MEASURED"
+  },
+  "queue_metrics": {
+    "current_backlog_days": "1.0",
+    "this_case_effort_days": "0.25",
+    "safety_buffer_days": "2.0",
+    "standard_promised_days": "3.0"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "case_ref": "VET-2026-308",
+  "client_name": "Jordan Example",
+  "program_type": "veteran_support",
+  "state_or_county": "Texas",
+  "household_size": 1,
+  "sensitivity": "RESTRICTED",
+  "intake_notes": "Jordan Example (SSN 123-45-6789, DOB 04/12/1989) called from (210) 555-0194 or jordan.example@mail.org regarding anonymous peer counseling. Lives at 418 Oak Ridge Road, San Antonio. Mentioned VA File #9844120 and prefers evening anonymous app messaging to avoid workplace stigma.",
+  "documents_provided": [
+    "state_of_residence_confirmed",
+    "service_status_self_attestation"
+  ],
+  "field_provenance": {
+    "state_of_residence": "MEASURED"
+  },
+  "queue_metrics": {
+    "current_backlog_days": "1.0",
+    "this_case_effort_days": "0.25",
+    "safety_buffer_days": "1.5",
+    "standard_promised_days": "2.0"
+  }
+}

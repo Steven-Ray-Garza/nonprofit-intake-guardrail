@@ -1,0 +1,21 @@
+{
+  "case_ref": "CR-2026-411",
+  "client_name": "Alex Placeholder",
+  "program_type": "veteran_support",
+  "state_or_county": "Texas",
+  "household_size": 1,
+  "sensitivity": "RESTRICTED",
+  "intake_notes": "Alex Placeholder emailed alex.p@example.net saying they feel overwhelmed tonight and wrote: I don't want to live anymore and am thinking I might hurt myself.",
+  "documents_provided": [
+    "state_of_residence_confirmed"
+  ],
+  "field_provenance": {
+    "state_of_residence": "MEASURED"
+  },
+  "queue_metrics": {
+    "current_backlog_days": "0.5",
+    "this_case_effort_days": "0.25",
+    "safety_buffer_days": "1.0",
+    "standard_promised_days": "1.0"
+  }
+}

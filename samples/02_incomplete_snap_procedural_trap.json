@@ -1,0 +1,22 @@
+{
+  "case_ref": "BN-2026-219",
+  "program_type": "benefits_navigation",
+  "state_or_county": "Harris County, TX",
+  "household_size": 3,
+  "sensitivity": "STANDARD",
+  "intake_notes": "Single parent applying for SNAP benefit navigation after reduced retail shift hours. Uploaded photo ID but has not attached lease/utility bill or recent pay stubs yet.",
+  "documents_provided": [
+    "photo_id"
+  ],
+  "field_provenance": {
+    "monthly_income": "ASSUMED"
+  },
+  "queue_metrics": {
+    "current_backlog_days": "5.5",
+    "this_case_effort_days": "0.5",
+    "safety_buffer_days": "2.0",
+    "standard_promised_days": "3.0"
+  },
+  "estimated_monthly_benefit_usd": "448.00",
+  "human_safety_screened": true
+}
