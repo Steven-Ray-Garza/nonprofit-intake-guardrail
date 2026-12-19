@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/nonprofit-intake-guardrail/v1.2.1/intake_record.schema.json",
+  "title": "Nonprofit intake record (v1.2.1) - documentation contract",
+  "description": "Documents supported input. additionalProperties is false as documentation; the code does not reject unknown keys, it scans them for PII, never echoes them, and reports a count. Schema conformance does not imply truthfulness of any field.",
+  "type": "object",
+  "required": [
+    "case_ref",
+    "program_type",
+    "intake_notes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "case_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Always hashed into anonymous_id; never echoed."
+    },
+    "program_type": {
+      "enum": [
+        "food_assistance",
+        "benefits_navigation",
+        "veteran_support",
+        "housing_relief"
+      ]
+    },
+    "intake_notes": {
+      "type": "string",
+      "maxLength": 20000,
+      "description": "Free text. Never included in the AI payload."
+    },
+    "client_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "state_or_county": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "Only empty/UNSPECIFIED, a US state, DC or territory name or postal code, or '<Region>, <ST>' with 1-3 alphabetic or hyphen words. Anything else is replaced with [REDACTED_LOCATION] and triggers exit 10."
+    },
+    "household_size": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 99
+    },
+    "sensitivity": {
+      "enum": [
+        "STANDARD",
+        "RESTRICTED"
+      ],
+      "default": "STANDARD"
+    },
+    "human_safety_screened": {
+      "type": "boolean",
+      "default": false,
+      "description": "Operator attestation that a trained human read the free text. Not verifiable by this tool."
+    },
+    "documents_provided": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string"
+      }
+    },
+    "field_provenance": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "MEASURED",
+          "DERIVED",
+          "ASSUMED"
+        ]
+      },
+      "description": "Declared, unverified labels."
+    },
+    "queue_metrics": {
+      "type": "object",
+      "properties": {
+        "current_backlog_days": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "this_case_effort_days": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "safety_buffer_days": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "standard_promised_days": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "as_of_utc": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 with UTC offset (Z or +00:00). Older than 24 hours is stale."
+        }
+      }
+    },
+    "estimated_monthly_benefit_usd": {
+      "type": [
+        "string",
+        "number",
+        "null"
+      ],
+      "description": "Non-negative, finite."
+    }
+  }
+}
