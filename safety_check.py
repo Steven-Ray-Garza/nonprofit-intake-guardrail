@@ -10,10 +10,13 @@ Checks:
      (subprocess is permitted only under tests/ and evals/), no eval/exec/__import__/compile,
      no importlib/builtins/runpy/pickle/marshal, no getattr-style lookups of builtins,
      no os.system/os.popen/os.exec*/os.spawn* calls.
-  2. core/*.py: every json.loads uses parse_float=Decimal (core/intake_guardrail.py must contain one).
+  2. core/*.py: every json.loads and json.load call uses parse_float=Decimal (core/intake_guardrail.py must
+     contain one).
      core/csv_ingest.py, core/draft_verifier.py and core/mcp_server.py may not write files: no tempfile or
-     shutil imports, no open() or Path.open() in a write/append/exclusive/update mode (or a non-literal mode),
-     and no write_text, write_bytes, mkdir, touch, unlink, rmdir, rename, symlink_to or hardlink_to calls.
+     shutil, sqlite3, shelve or dbm imports, no logging FileHandler (any class whose name ends in FileHandler)
+     and no basicConfig(filename=...), no os.open/os.write/os.writev/os.pwrite/os.fdopen, no open() or Path.open()
+     in a write/append/exclusive/update mode (or a non-literal mode), and no write_text, write_bytes, mkdir,
+     touch, unlink, rmdir, rename, symlink_to or hardlink_to calls. An aliased "import os as x" is not tracked.
   3. core/intake_record.schema.json parses, declares Draft 2020-12, and its property list matches
      ALLOWED_TOP_LEVEL_FIELDS in core/intake_guardrail.py.
   4. skills/*/SKILL.md: exactly the allowed frontmatter fields, name matches the directory,
@@ -112,7 +115,7 @@ def audit_decimal_parse(path: Path, root: Path, require_call: bool = True) -> li
     tree = ast.parse(path.read_text(encoding="utf-8"))
     loads_calls = [
         n for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "loads"
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("loads", "load")
     ]
     if not loads_calls:
         return [f"{rel}: no json.loads call found"] if require_call else []
@@ -123,12 +126,13 @@ def audit_decimal_parse(path: Path, root: Path, require_call: bool = True) -> li
             for kw in call.keywords
         )
         if not ok:
-            errors.append(f"{rel}: json.loads at line {call.lineno} missing parse_float=Decimal")
+            errors.append(f"{rel}: json.{call.func.attr} at line {call.lineno} missing parse_float=Decimal")
     return errors
 
 
 NO_WRITE_FILES = ("core/csv_ingest.py", "core/draft_verifier.py", "core/mcp_server.py")
-NO_WRITE_MODULES = {"tempfile", "shutil"}
+NO_WRITE_MODULES = {"tempfile", "shutil", "sqlite3", "shelve", "dbm"}
+NO_WRITE_OS_ATTRS = {"open", "write", "writev", "pwrite", "fdopen"}
 NO_WRITE_ATTRS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rmdir", "rename", "symlink_to", "hardlink_to"}
 
 
@@ -146,8 +150,21 @@ def audit_no_disk_write(path: Path, root: Path) -> list[str]:
                     errors.append(f"{rel}: banned file-writing import '{alias.name}'")
         elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in NO_WRITE_MODULES:
             errors.append(f"{rel}: banned file-writing import '{node.module}'")
+        elif isinstance(node, ast.ImportFrom) and (
+            (node.module == "os" and any(a.name in NO_WRITE_OS_ATTRS for a in node.names))
+            or any(a.name.endswith("FileHandler") for a in node.names)
+        ):
+            errors.append(f"{rel}: banned file-writing import from '{node.module}'")
+        elif isinstance(node, ast.Attribute) and node.attr.endswith("FileHandler"):
+            errors.append(f"{rel}: banned logging file handler '{node.attr}'")
+        elif isinstance(node, ast.Name) and node.id.endswith("FileHandler"):
+            errors.append(f"{rel}: banned logging file handler '{node.id}'")
         elif isinstance(node, ast.Call):
             func = node.func
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "os" and func.attr in NO_WRITE_OS_ATTRS:
+                errors.append(f"{rel}: banned file-writing call 'os.{func.attr}'")
+            if isinstance(func, ast.Attribute) and func.attr == "basicConfig" and any(kw.arg == "filename" for kw in node.keywords):
+                errors.append(f"{rel}: banned logging file output via basicConfig(filename=...)")
             if isinstance(func, ast.Attribute) and func.attr in NO_WRITE_ATTRS:
                 errors.append(f"{rel}: banned file-writing call '{func.attr}'")
             is_open = (isinstance(func, ast.Name) and func.id == "open") or (isinstance(func, ast.Attribute) and func.attr == "open")
