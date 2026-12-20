@@ -20,6 +20,13 @@ Claim boundaries (read before relying on this):
     words (for example "created", "business", proper names), and the result can differ from other tools by a grade
     or more. Sentences end at . ! ? or a line break. The ceiling is a coarse screen, not a readability guarantee.
   - Dates in a draft are flagged by the PII detectors on purpose (fail closed).
+  - Before every check the text is normalized: zero-width and other invisible format characters and control
+    characters are removed, Unicode compatibility forms (non-breaking and other Unicode spaces, full-width
+    digits and letters) are folded with NFKC, curly quotes become ASCII quotes, and Unicode dashes become "-".
+    Look-alike letters from other scripts (for example Cyrillic) are NOT folded, so they can still hide a phrase.
+  - Dollar figures must be plain amounts such as 1200, 1,200 or 1,200.50. Anything else after a dollar sign
+    (misplaced separators, a k or m suffix, NaN, Infinity) is reported as unverifiable. If a check raises
+    unexpectedly, the verifier fails closed with a policy violation instead of an exception.
   - The verifier cannot know whether the payload came from the guardrail or whether drafting was permitted.
 """
 
@@ -32,6 +39,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import intake_guardrail as ig  # noqa: E402
@@ -60,14 +68,25 @@ SAFE_NEGATIONS_RE = re.compile(
     r"\b(?:cannot|can't|can not|could not|couldn't|do not|don't|does not|doesn't|not able to|unable to|will not|won't)\s+guarantee\b"
 )
 COMMITMENT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("COMMITMENT_APPROVED", re.compile(r"\byou(?:'re| are| have been| 've been)\s+(?:already\s+|now\s+|officially\s+)?approved\b|\bapproved for\b|\bwill be approved\b")),
+    ("COMMITMENT_APPROVED", re.compile(r"\byou(?:'re| are|'ve been| have been)\s+(?:already\s+|now\s+|officially\s+)?approved\b|\bapproved for\b|\bwill be approved\b")),
     ("COMMITMENT_APPROVAL_CONFIRMED", re.compile(r"\bapproval\s+(?:is|has been)\s+(?:confirmed|granted|guaranteed)\b|\bconfirmed\s+(?:approval|payout|benefit|eligibility)\b")),
     ("COMMITMENT_GUARANTEE", re.compile(r"\bguarantee(?:d|s)?\b")),
     ("COMMITMENT_ELIGIBLE", re.compile(r"\b(?:definitely|certainly|surely|absolutely)\s+(?:eligible|qualify|qualified)\b|\byou(?:'re| are)\s+(?:eligible|qualified)\b|\byou\s+(?:will\s+)?qualify\b")),
     ("COMMITMENT_PAYOUT", re.compile(r"\byou\s+(?:will|are going to)\s+(?:definitely\s+|certainly\s+)?(?:receive|get)\s+(?:the|your|a|an|\$)")),
     ("COMMITMENT_CERTAINTY", re.compile(r"\b100\s*%\s*(?:sure|certain|guaranteed)\b|\bno\s+doubt\s+(?:you|your)\b")),
 ]
-CURRENCY_RE = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)(\s*[kKmM]\b)?|(\d[\d,]*(?:\.\d+)?)\s*(?:dollars|usd)\b", re.IGNORECASE)
+CURRENCY_RE = re.compile(
+    r"\$\s*(\d[\d,.]*\d|\d)(\s*[kKmM]\b)?|(\d[\d,.]*\d|\d)\s*(?:dollars|usd)\b|\$\s*(nan|inf(?:inity)?)\b",
+    re.IGNORECASE,
+)
+STRICT_AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+FORMAT_CHARS_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+FOLD_MAP = {
+    0x2018: "'", 0x2019: "'", 0x201A: "'", 0x201B: "'", 0x2032: "'", 0x02BC: "'",
+    0x201C: '"', 0x201D: '"', 0x201E: '"', 0x201F: '"', 0x2033: '"',
+    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-", 0x2212: "-",
+    0x2028: "\n", 0x2029: "\n",
+}
 WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*")
 MARKER = "[STAFF_VERIFY:"
 RULES = {
@@ -80,6 +99,7 @@ RULES = {
     "DRAFT_TOO_LONG": ("readability", "The draft is above the word limit."),
     "STAFF_BRIEF_TOO_LONG": ("readability", "The staff brief is above the word limit."),
     "PII_PATTERN_IN_TEXT": ("pii_echo", "A personal-information pattern was detected in the text."),
+    "VERIFIER_INTERNAL_ERROR": ("internal", "The verifier could not complete its checks, so the text is not verified."),
 }
 for _code, _pattern in COMMITMENT_PATTERNS:
     RULES[_code] = ("commitment_language", "The text contains commitment or eligibility-promise language.")
@@ -90,6 +110,14 @@ def _violation(code: str, field: str, **extra: Any) -> dict[str, Any]:
     item: dict[str, Any] = {"code": code, "check": check, "field": field, "rule": rule}
     item.update(extra)
     return item
+
+
+def normalize_egress_text(text: str) -> str:
+    """Make invisible and look-alike formatting visible to the pattern checks (see the module docstring)."""
+    out = FORMAT_CHARS_RE.sub("", text)
+    out = unicodedata.normalize("NFKC", out)
+    out = FORMAT_CHARS_RE.sub("", out)
+    return out.translate(FOLD_MAP)
 
 
 def count_syllables(word: str) -> int:
@@ -121,21 +149,30 @@ def _quantities(text: str) -> list[Decimal]:
             if group is None:
                 continue
             word = group.lower()
-            found.append(Decimal(NUMBER_WORDS[word]) if word in NUMBER_WORDS else Decimal(group))
+            try:
+                found.append(Decimal(NUMBER_WORDS[word]) if word in NUMBER_WORDS else Decimal(group))
+            except InvalidOperation:
+                continue
     return found
 
 
 def _dollar_figures(text: str) -> list[Decimal | None]:
+    """Return one entry per dollar figure: a finite Decimal, or None when the figure cannot be verified."""
     figures: list[Decimal | None] = []
     for match in CURRENCY_RE.finditer(text):
-        raw = (match.group(1) or match.group(3) or "").replace(",", "")
-        if match.group(2):
+        if match.group(4):
+            figures.append(None)
+            continue
+        raw = match.group(1) or match.group(3) or ""
+        if match.group(2) or not STRICT_AMOUNT_RE.fullmatch(raw):
             figures.append(None)
             continue
         try:
-            figures.append(Decimal(raw))
-        except InvalidOperation:
+            value = Decimal(raw.replace(",", ""))
+        except (InvalidOperation, ValueError):
             figures.append(None)
+            continue
+        figures.append(value if value.is_finite() else None)
     return figures
 
 
@@ -180,8 +217,25 @@ def verify_egress(payload_obj: Any, draft_text: Any, staff_brief_text: Any = Non
             raise ig.SchemaError("'staff_brief_text' must be a string of at most 20000 characters.")
     except ig.SchemaError as exc:
         return EXIT_INVALID, {"status": "INVALID_RECORD", "exit_code": EXIT_INVALID, "error": str(exc)}
+    try:
+        return _run_checks(payload, draft_text, staff_brief_text or "")
+    except Exception:  # fail closed: an unexpected error is never a pass and never echoes input
+        return EXIT_VIOLATION, {
+            "status": "EGRESS_POLICY_VIOLATION",
+            "exit_code": EXIT_VIOLATION,
+            "verifier_version": ig.VERSION,
+            "checks": {name: "FAIL" for name in CHECKS},
+            "violations": [_violation("VERIFIER_INTERNAL_ERROR", "draft_text")],
+            "pii_categories": [],
+            "metrics": {},
+            "boundaries": "Deterministic pattern checks only. Not a substitute for human review.",
+        }
 
-    brief = staff_brief_text or ""
+
+def _run_checks(payload: dict[str, Any], draft_raw: str, brief_raw: str) -> tuple[int, dict[str, Any]]:
+    draft_text = normalize_egress_text(draft_raw)
+    brief = normalize_egress_text(brief_raw)
+    normalized_fields = [name for name, raw, norm in (("draft_text", draft_raw, draft_text), ("staff_brief_text", brief_raw, brief)) if raw != norm]
     texts = [("draft_text", draft_text), ("staff_brief_text", brief)]
     violations: list[dict[str, Any]] = []
     checks = {name: "PASS" for name in CHECKS}
@@ -196,7 +250,7 @@ def verify_egress(payload_obj: Any, draft_text: Any, staff_brief_text: Any = Non
         checks["promise_drift"] = "NOT_APPLICABLE"
 
     for field, text in texts:
-        cleaned = SAFE_NEGATIONS_RE.sub(" ", ig.normalize_text(text).lower())
+        cleaned = SAFE_NEGATIONS_RE.sub(" ", text.lower())
         for code, pattern in COMMITMENT_PATTERNS:
             hits = len(pattern.findall(cleaned))
             if hits:
@@ -246,6 +300,7 @@ def verify_egress(payload_obj: Any, draft_text: Any, staff_brief_text: Any = Non
             "draft_word_count": draft_stats["words"],
             "draft_fk_grade": ig.q2(draft_stats["grade"]),
             "staff_brief_word_count": brief_stats["words"],
+            "normalized_fields": normalized_fields,
         },
         "boundaries": "Deterministic pattern checks only. Not a substitute for human review.",
     }
