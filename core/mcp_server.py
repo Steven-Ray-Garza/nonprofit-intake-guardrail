@@ -7,9 +7,11 @@ Nothing but JSON-RPC messages is ever written to stdout; diagnostics go to stder
 Security posture (what this file does and does not establish):
   - Standard library only; no network, subprocess, or dynamic-execution constructs. This is enforced by a
     static audit (safety_check.py), which is not a sandbox.
-  - Two tools. Neither writes anywhere except the optional audit log named at startup.
+  - Three tools. None writes anywhere except the optional audit log named at startup.
   - triage_intake_record returns only the sanitized structured response of the guardrail. Free text and
     unknown fields are never echoed. Error messages are fixed text.
+  - verify_draft_egress wraps core/draft_verifier.py. Its output carries rule codes and counts only, never the
+    draft, the staff brief, or any matched text.
   - run_queue_sensor_digest is disabled unless the server was started with --allowed-dir. Targets are
     resolved with symlinks followed and must lie inside that directory.
   - MCP tool annotations (readOnlyHint and the others) are HINTS. The MCP specification says clients must
@@ -31,6 +33,7 @@ import sys
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import draft_verifier as dv  # noqa: E402
 import intake_guardrail as ig  # noqa: E402
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -110,6 +113,26 @@ class Server:
                     "additionalProperties": False,
                 },
                 "annotations": dict(annotations, title="Queue sensor digest"),
+            },
+            {
+                "name": "verify_draft_egress",
+                "title": "Verify an AI draft before it leaves the organization",
+                "description": (
+                    "Runs six deterministic egress checks (promise drift, commitment language, currency fidelity, "
+                    "placeholder integrity, readability, PII echo) on a draft and optional staff brief against a "
+                    "safe_for_claude_payload. Returns rule codes and counts only. A pass does not replace human review."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "safe_for_claude_payload": {"type": "object", "description": "The payload from triage_intake_record, or the full triage result."},
+                        "draft_text": {"type": "string", "description": "The AI-drafted client message."},
+                        "staff_brief_text": {"type": "string", "description": "Optional short staff brief."},
+                    },
+                    "required": ["safe_for_claude_payload", "draft_text"],
+                    "additionalProperties": False,
+                },
+                "annotations": dict(annotations, title="Verify draft egress"),
             },
         ]
 
@@ -220,6 +243,34 @@ class Server:
             return self._ok(msg_id, self._tool_result({"status": "AUDIT_LOG_UNAVAILABLE", "error": "Audit log unavailable; no result released."}, True))
         return self._ok(msg_id, self._tool_result(digest, False))
 
+    def _call_verify(self, msg_id: Any, args: dict[str, Any]) -> dict[str, Any]:
+        staff = args.get("staff_brief_text")
+        if (
+            set(args) - {"safe_for_claude_payload", "draft_text", "staff_brief_text"}
+            or not isinstance(args.get("safe_for_claude_payload"), dict)
+            or not isinstance(args.get("draft_text"), str)
+            or (staff is not None and not isinstance(staff, str))
+        ):
+            return self._error(msg_id, INVALID_PARAMS, "Invalid tool arguments.")
+        try:
+            code, result = dv.verify_egress(args["safe_for_claude_payload"], args["draft_text"], staff)
+        except Exception:  # fail closed; exception text could contain input
+            return self._ok(msg_id, self._tool_result({"status": "INTERNAL_ERROR", "error": "Verification failed."}, True))
+        now = datetime.now(timezone.utc)
+        line = {
+            "timestamp_utc": ig.iso_utc(now),
+            "anonymous_id": dv.safe_anonymous_id(args["safe_for_claude_payload"]),
+            "program_type": None,
+            "mode": None,
+            "exit_code": code,
+            "status": result["status"],
+            "ai_drafting_allowed": None,
+            "redacted_categories": [c for c in result.get("pii_categories", []) if c in ig.KNOWN_CATEGORY_LABELS],
+        }
+        if not self._write_audit(line):
+            return self._ok(msg_id, self._tool_result({"status": "AUDIT_LOG_UNAVAILABLE", "error": "Audit log unavailable; no result released."}, True))
+        return self._ok(msg_id, self._tool_result(result, code == dv.EXIT_INVALID))
+
     # ---- dispatch -------------------------------------------------------
     def handle_line(self, raw: bytes) -> dict[str, Any] | None:
         try:
@@ -284,6 +335,8 @@ class Server:
                 return self._call_triage(msg_id, arguments)
             if name == "run_queue_sensor_digest":
                 return self._call_digest(msg_id, arguments)
+            if name == "verify_draft_egress":
+                return self._call_verify(msg_id, arguments)
             return self._error(msg_id, INVALID_PARAMS, "Unknown tool.")
         return self._error(msg_id, METHOD_NOT_FOUND, "Method not found.") if has_id else None
 

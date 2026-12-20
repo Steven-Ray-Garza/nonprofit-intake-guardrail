@@ -3,7 +3,7 @@
   "name": "nonprofit-intake-guardrail-mcp",
   "version": "1.2.1",
   "status": "prototype; synthetic tests only; not production-ready; not security-reviewed by an independent party",
-  "purpose": "Local stdio MCP server that wraps core/intake_guardrail.py so an AI client can request structured-only intake triage.",
+  "purpose": "Local stdio MCP server that wraps core/intake_guardrail.py and core/draft_verifier.py so an AI client can request structured-only intake triage, a PII-free queue digest, and a deterministic egress check on AI drafts.",
   "transport": {
     "type": "stdio",
     "protocol_revision": "2025-06-18",
@@ -44,6 +44,11 @@
       "name": "run_queue_sensor_digest",
       "input": "folder, optional mode, optional now_utc",
       "output": "digest with FILE_<hex> labels; disabled unless --allowed-dir is set"
+    },
+    {
+      "name": "verify_draft_egress",
+      "input": "safe_for_claude_payload (object), draft_text, optional staff_brief_text",
+      "output": "PASS/FAIL JSON with rule codes and counts only; the draft, staff brief, and matched text are never echoed; a pass does not replace human review"
     }
   ],
   "tool_annotations": "readOnlyHint and the other annotations are untrusted hints under the MCP specification and are not security controls. Review the code paths, not the hints.",
@@ -52,7 +57,8 @@
     "free_text": "omitted from every response",
     "identifiers": "case_ref hashed to Client_<10 hex>; digest file names hashed to FILE_<10 hex>",
     "unknown_fields": "scanned and counted, never echoed",
-    "caveat": "pattern detection is a secondary signal, not de-identification; human_safety_screened and field_provenance are unverified declarations"
+    "caveat": "pattern detection is a secondary signal, not de-identification; human_safety_screened and field_provenance are unverified declarations",
+    "verify_draft_egress": "Receives AI-drafted text and a structured payload; stores nothing; returns codes and counts only. Pattern checks only, so a clean result is not proof the text is free of personal information."
   },
   "confinement": {
     "digest_requires": "--allowed-dir",
@@ -82,5 +88,6 @@
     "usability with staff",
     "client compatibility beyond the 2025-06-18 revision",
     "independent security review"
-  ]
+  ],
+  "tool_count": 3
 }
