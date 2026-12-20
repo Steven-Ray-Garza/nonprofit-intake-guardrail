@@ -161,7 +161,7 @@ class TestLifecycle(Base):
         self.assertIn("untrusted", r["instructions"])
         self.assertEqual(c.request("ping")["result"], {})
         tools = c.request("tools/list")["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["triage_intake_record", "run_queue_sensor_digest"])
+        self.assertEqual([t["name"] for t in tools], ["triage_intake_record", "run_queue_sensor_digest", "verify_draft_egress"])
         for t in tools:
             self.assertEqual(t["inputSchema"]["type"], "object")
             self.assertIs(t["inputSchema"]["additionalProperties"], False)
