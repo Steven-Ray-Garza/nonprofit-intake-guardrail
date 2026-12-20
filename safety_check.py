@@ -10,7 +10,13 @@ Checks:
      (subprocess is permitted only under tests/ and evals/), no eval/exec/__import__/compile,
      no importlib/builtins/runpy/pickle/marshal, no getattr-style lookups of builtins,
      no os.system/os.popen/os.exec*/os.spawn* calls.
-  2. core/*.py: every json.loads uses parse_float=Decimal.
+  2. core/*.py: every json.loads and json.load call uses parse_float=Decimal (core/intake_guardrail.py must
+     contain one).
+     core/csv_ingest.py, core/draft_verifier.py and core/mcp_server.py may not write files: no tempfile or
+     shutil, sqlite3, shelve or dbm imports, no logging FileHandler (any class whose name ends in FileHandler)
+     and no basicConfig(filename=...), no os.open/os.write/os.writev/os.pwrite/os.fdopen, no open() or Path.open()
+     in a write/append/exclusive/update mode (or a non-literal mode), and no write_text, write_bytes, mkdir,
+     touch, unlink, rmdir, rename, symlink_to or hardlink_to calls. An aliased "import os as x" is not tracked.
   3. core/intake_record.schema.json parses, declares Draft 2020-12, and its property list matches
      ALLOWED_TOP_LEVEL_FIELDS in core/intake_guardrail.py.
   4. skills/*/SKILL.md: exactly the allowed frontmatter fields, name matches the directory,
@@ -42,7 +48,7 @@ SENSITIVE_NAMES = {"__builtins__", "__import__", "eval", "exec", "compile", "bui
 OS_BANNED_ATTRS = {"system", "popen", "startfile", "fork", "forkpty", "kill"}
 SUBPROCESS_ALLOWED_DIRS = ("tests", "evals")
 STDLIB = set(getattr(sys, "stdlib_module_names", ()))
-LOCAL_MODULES = {"intake_guardrail", "safety_check"}
+LOCAL_MODULES = {"intake_guardrail", "safety_check", "draft_verifier", "csv_ingest", "test_mcp_server"}
 SKIP_DIRS = {".git", "__pycache__"}
 SKILL_FIELDS = {"name", "description", "license", "compatibility", "metadata"}
 
@@ -104,15 +110,15 @@ def audit_python(path: Path, root: Path) -> list[str]:
     return errors
 
 
-def audit_decimal_parse(path: Path, root: Path) -> list[str]:
+def audit_decimal_parse(path: Path, root: Path, require_call: bool = True) -> list[str]:
     rel = path.relative_to(root).as_posix()
     tree = ast.parse(path.read_text(encoding="utf-8"))
     loads_calls = [
         n for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "loads"
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("loads", "load")
     ]
     if not loads_calls:
-        return [f"{rel}: no json.loads call found"]
+        return [f"{rel}: no json.loads call found"] if require_call else []
     errors = []
     for call in loads_calls:
         ok = any(
@@ -120,7 +126,56 @@ def audit_decimal_parse(path: Path, root: Path) -> list[str]:
             for kw in call.keywords
         )
         if not ok:
-            errors.append(f"{rel}: json.loads at line {call.lineno} missing parse_float=Decimal")
+            errors.append(f"{rel}: json.{call.func.attr} at line {call.lineno} missing parse_float=Decimal")
+    return errors
+
+
+NO_WRITE_FILES = ("core/csv_ingest.py", "core/draft_verifier.py", "core/mcp_server.py")
+NO_WRITE_MODULES = {"tempfile", "shutil", "sqlite3", "shelve", "dbm"}
+NO_WRITE_OS_ATTRS = {"open", "write", "writev", "pwrite", "fdopen"}
+NO_WRITE_ATTRS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rmdir", "rename", "symlink_to", "hardlink_to"}
+
+
+def audit_no_disk_write(path: Path, root: Path) -> list[str]:
+    rel = path.relative_to(root).as_posix()
+    errors: list[str] = []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+    except SyntaxError as exc:
+        return [f"{rel}: syntax error ({exc.msg})"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in NO_WRITE_MODULES:
+                    errors.append(f"{rel}: banned file-writing import '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in NO_WRITE_MODULES:
+            errors.append(f"{rel}: banned file-writing import '{node.module}'")
+        elif isinstance(node, ast.ImportFrom) and (
+            (node.module == "os" and any(a.name in NO_WRITE_OS_ATTRS for a in node.names))
+            or any(a.name.endswith("FileHandler") for a in node.names)
+        ):
+            errors.append(f"{rel}: banned file-writing import from '{node.module}'")
+        elif isinstance(node, ast.Attribute) and node.attr.endswith("FileHandler"):
+            errors.append(f"{rel}: banned logging file handler '{node.attr}'")
+        elif isinstance(node, ast.Name) and node.id.endswith("FileHandler"):
+            errors.append(f"{rel}: banned logging file handler '{node.id}'")
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "os" and func.attr in NO_WRITE_OS_ATTRS:
+                errors.append(f"{rel}: banned file-writing call 'os.{func.attr}'")
+            if isinstance(func, ast.Attribute) and func.attr == "basicConfig" and any(kw.arg == "filename" for kw in node.keywords):
+                errors.append(f"{rel}: banned logging file output via basicConfig(filename=...)")
+            if isinstance(func, ast.Attribute) and func.attr in NO_WRITE_ATTRS:
+                errors.append(f"{rel}: banned file-writing call '{func.attr}'")
+            is_open = (isinstance(func, ast.Name) and func.id == "open") or (isinstance(func, ast.Attribute) and func.attr == "open")
+            if is_open:
+                mode = node.args[0 if isinstance(func, ast.Attribute) else 1] if len(node.args) > (0 if isinstance(func, ast.Attribute) else 1) else None
+                for kw in node.keywords:
+                    if kw.arg == "mode":
+                        mode = kw.value
+                if mode is not None:
+                    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or set(mode.value) & set("wax+"):
+                        errors.append(f"{rel}: open() with a write or non-literal mode")
     return errors
 
 
@@ -252,6 +307,9 @@ def audit_mcp(root: Path) -> list[str]:
             errors.append("mcp/mcp-security-manifest.json: runtime_posture must declare zero network imports and zero dependencies")
         if "--allowed-dir" not in json.dumps(manifest.get("launch", {})):
             errors.append("mcp/mcp-security-manifest.json: launch must show --allowed-dir")
+        names = sorted(t.get("name", "") for t in manifest.get("tools", []) if isinstance(t, dict))
+        if names != ["run_queue_sensor_digest", "triage_intake_record", "verify_draft_egress"] or manifest.get("tool_count") != 3:
+            errors.append("mcp/mcp-security-manifest.json: tools must list exactly the three server tools and tool_count 3")
         if not manifest.get("approval_prerequisites"):
             errors.append("mcp/mcp-security-manifest.json: approval_prerequisites must not be empty")
     config = docs.get("claude_desktop_config.example.json")
@@ -303,7 +361,11 @@ def main() -> int:
     if not guardrail.exists():
         errors.append("core/intake_guardrail.py: missing")
     for core_file in sorted((root / "core").glob("*.py")):
-        errors.extend(audit_decimal_parse(core_file, root))
+        errors.extend(audit_decimal_parse(core_file, root, require_call=core_file.name == "intake_guardrail.py"))
+    for rel_name in NO_WRITE_FILES:
+        target = root / rel_name
+        if target.exists():
+            errors.extend(audit_no_disk_write(target, root))
     errors.extend(audit_schema(root))
     errors.extend(audit_mcp(root))
     errors.extend(audit_skills(root))

@@ -10,6 +10,7 @@
 - [6. Repository layout](#6-repository-layout)
 - [7. Sources for external statements](#7-sources-for-external-statements)
 - [8. Local MCP server (stdio)](#8-local-mcp-server-stdio)
+- [9. Egress verifier and CSV adapter](#9-egress-verifier-and-csv-adapter)
 
 ## 1. Status
 
@@ -23,6 +24,7 @@ python -m unittest discover -s tests -v
 python evals/regression_r3/test_known_defects_r3.py
 python core/intake_guardrail.py < samples/01_complete_food_assistance.json
 python core/intake_guardrail.py --digest samples/
+python core/csv_ingest.py --digest samples/sample_foodbank_google_form_export.csv
 ```
 
 Piping a record on stdin avoids leaving raw client files on disk. Options: `--mode MODE_COMMIT|MODE_EXPLORATORY` (`MODE_DRAFT` is an alias for exploratory), `--now-utc <ISO8601>`, `--audit-log <path>`. Set the environment variable `INTAKE_ANON_SALT` before use: it is prepended before hashing `case_ref` and file names, and an unsalted hash of a guessable value can be reversed by guessing.
@@ -76,6 +78,7 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 - `skills/client-intake-guardrail/SKILL.md`: an agentskills.io formatted skill for the drafting step. It does not bundle the script.
 - `tests/test_demo.py`: unit and adversarial tests. `evals/regression_r3/`: black-box suite.
 - `playbooks/`: staff playbook, supervisor answer key, Claude Project instructions. `docs/` is intentionally unused.
+- `core/draft_verifier.py`: deterministic egress checks on AI drafts. `core/csv_ingest.py` and `samples/sample_foodbank_google_form_export.csv`: in-memory CSV adapter and a 15-row synthetic export. `evals/claude_output_eval.md`: an empty scorecard for live runs. `tests/test_egress_and_csv.py`: their tests.
 - `core/mcp_server.py`: local stdio MCP server wrapping the guardrail. `mcp/`: IT security manifest and a client config example. `tests/test_mcp_server.py`: protocol and adversarial tests.
 - `safety_check.py` and `.github/workflows/ci.yml` (each job also writes the safety JSON and test summaries to the run summary page).
 - `LICENSE`: Apache License 2.0 text. No copyright holder line has been added; the repository owner should set one.
@@ -103,3 +106,32 @@ Boundaries:
 - **IT approval first.** `mcp/mcp-security-manifest.json` lists what a named reviewer must approve before the command is enabled. `mcp/claude_desktop_config.example.json` is a template with placeholders for the script path, `--allowed-dir`, and `INTAKE_ANON_SALT`.
 - **Not established.** Compatibility with any particular client or with MCP revisions newer than 2025-06-18, independent security review, and real-client safety. The server trusts the process that launches it.
 - **Browser-only workstations.** A locked-down workstation that can only use a browser cannot launch a local stdio command. Those users need a browser-based approach (planned for a later PR) instead of this server.
+
+## 9. Egress verifier and CSV adapter
+
+`core/draft_verifier.py` checks an AI-drafted message (and an optional staff brief) against a `safe_for_claude_payload` before it leaves the organization. It runs six deterministic checks and exits 0 (`EGRESS_VERIFIED`), 15 (`EGRESS_POLICY_VIOLATION`), or 12 (`INVALID_RECORD`). Violations report a code, the field, and a fixed rule description, never the draft or any matched text.
+
+```bash
+python core/draft_verifier.py --payload payload.json --draft draft.txt [--staff-brief brief.txt]
+```
+
+| Check | Fails when |
+| :--- | :--- |
+| Promise drift | The queue is overloaded and the draft quotes the standard callback days or omits the honest estimate (compared as decimals) |
+| Commitment language | Phrases such as "you are approved", "guaranteed", or "approval is confirmed" appear |
+| Currency fidelity | A dollar figure differs from `estimated_monthly_benefit_usd`, or any figure appears when it is null |
+| Placeholder integrity | Unverified estimates exist and no `[STAFF_VERIFY:` marker appears |
+| Readability | The draft is above grade 8.5 or 160 words, or the brief is above 90 words |
+| PII echo | The guardrail's PII patterns match the draft or the brief |
+
+`verify_draft_egress` exposes the same checks as the third MCP tool. `core/csv_ingest.py` converts a Google Forms or Salesforce-style CSV export to intake records in memory only, with `--row N CSV` for one row and `--digest CSV` for a PII-free queue digest with `ROW_<10 hex>` labels. A static audit in `safety_check.py` rejects file-writing constructs in the adapter, the verifier, and the server.
+
+Boundaries:
+
+- **Not a review.** These are pattern and arithmetic checks. A draft can pass all six and still be wrong or unkind. A human must read it.
+- **Syllable heuristic.** The Flesch-Kincaid grade counts vowel groups and drops one trailing silent e, so it miscounts words such as "created" and "business" and can differ from other tools by a grade or more. Treat the ceiling as a coarse screen.
+- **Finite lists.** Paraphrased commitments and unusual PII formats pass. Callback times are recognized only in days. Dates in a draft are flagged on purpose. Invisible characters, Unicode spaces, curly quotes, and full-width characters are normalized before the checks, but look-alike letters from other scripts are not folded.
+- **Payload provenance.** The verifier cannot tell whether the payload came from the guardrail or whether drafting was permitted.
+- **CSV scope.** The adapter writes nothing, but the export file stays on disk wherever it is kept and is itself sensitive. It was tested only on a synthetic export, not on real Google Forms or Salesforce files, and a name column makes every row exit 10 by design.
+- **Duplicate urgent submissions.** In a CSV digest, duplicate non-urgent cases are skipped by hashed case reference, but urgent rows are never skipped, so repeated urgent submissions stay visible instead of being suppressed.
+- **Evals.** `evals/claude_output_eval.md` is an empty scaffold: 0 of 15 live runs are done and no score exists.
