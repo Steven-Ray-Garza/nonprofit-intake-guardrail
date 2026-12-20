@@ -454,6 +454,116 @@ class TestProtocolErrors(Base):
         self.alive()
 
 
+class TestHardening(Base):
+    def setUp(self):
+        self.c = self.start()
+        self.c.handshake()
+
+    def alive(self):
+        self.assertEqual(self.c.request("ping")["result"], {})
+
+    def assert_clean_stderr(self):
+        self.c.close()
+        joined = b"".join(self.c.errors).decode("utf-8", "replace")
+        self.assertNotIn("Traceback", joined)
+        self.assertNotIn('File "', joined)
+
+    def test_00_batch_arrays_get_invalid_request(self):
+        for batch in ([{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "id": 2, "method": "ping"}], [], [[]], [1, 2, 3]):
+            self.c.send(batch)
+            resp = self.c.recv()
+            self.assertEqual((resp["error"]["code"], resp["id"]), (-32600, None), batch)
+        self.alive()
+        self.assert_clean_stderr()
+
+    def test_01_null_bytes_are_handled_cleanly(self):
+        self.c.send_raw(b'{"jsonrpc":"2.0","id":1,"method":"pi\x00ng"}\n')
+        self.assertEqual(self.c.recv()["error"]["code"], -32700)
+        self.c.send_raw(b"\x00\x00\x00\n")
+        self.assertEqual(self.c.recv()["error"]["code"], -32700)
+        self.c.send_raw(b'{"jsonrpc":"2.0","id":2,"method":"pi\\u0000ng"}\n')
+        self.assertEqual(self.c.recv()["error"]["code"], -32601)
+        self.assertEqual(self.c.request("tools/call", {"name": "triage\u0000"})["error"]["code"], -32602)
+        self.assertEqual(self.c.call("triage_intake_record", {"record": "x\u0000"})["error"]["code"], -32602)
+        data, is_error = self.structured(self.c.triage(case(COMPLETE, intake_notes="note\u0000with null", human_safety_screened=True)))
+        self.assertFalse(is_error)
+        self.assertNotIn("with null", self.c.raw_stdout())
+        self.alive()
+        self.assert_clean_stderr()
+
+    def test_02_deeply_nested_json_is_a_parse_error_not_a_crash(self):
+        for raw in (b"[" * 200000 + b"\n", b'{"a":' * 100000 + b"1" + b"}" * 100000 + b"\n", b'{"jsonrpc":"2.0","id":1,"params":' + b"[" * 50000 + b"\n"):
+            self.c.send_raw(raw)
+            resp = self.c.recv()
+            self.assertIn(resp["error"]["code"], (-32700, -32600), raw[:20])
+            self.assertIsNone(resp["id"])
+        self.alive()
+        self.assert_clean_stderr()
+
+    def test_03_moderately_nested_record_fails_closed_or_parses_without_crashing(self):
+        nested = "[" * 800 + "]" * 800
+        line = ('{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"triage_intake_record","arguments":{"record":'
+                '{"case_ref":"a","program_type":"food_assistance","intake_notes":"","x":' + nested + "}}}}\n")
+        self.c.send_raw(line.encode("ascii"))
+        resp = self.c.recv()
+        if "error" in resp:
+            self.assertIn(resp["error"]["code"], (-32700, -32603, -32602))
+        else:
+            self.assertEqual(resp["result"]["structuredContent"]["exit_code"], 10)
+        self.alive()
+        self.assert_clean_stderr()
+
+    def test_04_pipelined_requests_are_answered_in_order(self):
+        count = 300
+        self.c.send_raw(b"".join(json.dumps({"jsonrpc": "2.0", "id": 1000 + i, "method": "ping"}).encode() + b"\n" for i in range(count)))
+        self.assertEqual([self.c.recv()["id"] for _ in range(count)], [1000 + i for i in range(count)])
+        self.alive()
+
+    def test_05_a_request_split_across_writes_is_reassembled(self):
+        import time
+
+        raw = json.dumps({"jsonrpc": "2.0", "id": 5000, "method": "ping"}).encode() + b"\n"
+        self.c.send_raw(raw[:10])
+        time.sleep(0.2)
+        self.c.send_raw(raw[10:])
+        self.assertEqual(self.c.recv()["id"], 5000)
+        self.alive()
+
+    def test_06_line_length_boundary(self):
+        limit = 1_048_576
+        self.c.send_raw(b"x" * limit + b"\n")  # exactly at the limit: processed, and invalid JSON
+        self.assertEqual(self.c.recv()["error"]["code"], -32700)
+        self.c.send_raw(b"x" * (limit + 1) + b"\n")  # one byte over: rejected as too large
+        self.assertEqual(self.c.recv()["error"]["code"], -32600)
+        self.c.send_raw(b"y" * (3 * limit) + b"\n" + json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode() + b"\n")
+        self.assertEqual(self.c.recv()["error"]["code"], -32600)
+        self.assertEqual(self.c.recv()["id"], 9)
+        self.alive()
+        self.assert_clean_stderr()
+
+    def test_07_eof_in_the_middle_of_a_line_still_answers_and_exits_cleanly(self):
+        c = self.start()
+        c.handshake()
+        c.send_raw(json.dumps({"jsonrpc": "2.0", "id": 31, "method": "ping"}).encode())  # no trailing newline
+        c.proc.stdin.close()
+        self.assertEqual(c.recv()["id"], 31)
+        self.assertEqual(c.close(), 0)
+
+    def test_08_mixed_garbage_never_stops_the_loop_or_leaks(self):
+        garbage = [b"\xff\xfe\xfd\n", b"\n\n\n", b"{\n", b"}\n", b"null\n", b"true\n", b'"text"\n', b"123\n", b'{"jsonrpc":"2.0"}\n',
+                   b'{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"triage_intake_record","arguments":{"record":{}}}}\n']
+        got = []
+        for raw in garbage:
+            self.c.send_raw(raw)
+            if raw.strip():
+                resp = self.c.recv()
+                got.append(resp["error"]["code"] if "error" in resp else "tool-error" if resp["result"]["isError"] else "tool-result")
+        self.assertTrue(all(code in (-32700, -32600) for code in got[:-1]), got)
+        self.assertEqual(got[-1], "tool-error")  # an empty record is a valid object, so the guardrail reports INVALID_RECORD
+        self.alive()
+        self.assert_clean_stderr()
+
+
 class TestAuditLog(Base):
     def test_00_audit_log_lines_are_sanitized_and_hints_reflect_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
