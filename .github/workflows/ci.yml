@@ -23,10 +23,43 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Safety and hygiene audit
-        run: python safety_check.py
+        run: |
+          set +e
+          python safety_check.py > "$RUNNER_TEMP/safety_check.json"
+          code=$?
+          cat "$RUNNER_TEMP/safety_check.json"
+          {
+            echo "### safety_check.py - Python ${{ matrix.python-version }}"
+            echo '```json'
+            cat "$RUNNER_TEMP/safety_check.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
 
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        run: |
+          set +e
+          python -m unittest discover -s tests -v > "$RUNNER_TEMP/unittest.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/unittest.log"
+          {
+            echo "### unittest tests/ - Python ${{ matrix.python-version }}"
+            echo '```text'
+            grep -E '^(Ran [0-9]+ tests?|OK|FAILED|FAIL:|ERROR:)' "$RUNNER_TEMP/unittest.log" || echo "no summary lines found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
 
       - name: Black-box regression suite r3
-        run: python evals/regression_r3/test_known_defects_r3.py
+        run: |
+          set +e
+          python evals/regression_r3/test_known_defects_r3.py > "$RUNNER_TEMP/r3.log" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/r3.log"
+          {
+            echo "### regression r3 - Python ${{ matrix.python-version }}"
+            echo '```text'
+            grep -E '^(Ran [0-9]+ tests?|OK|FAILED|FAIL:|ERROR:)' "$RUNNER_TEMP/r3.log" || echo "no summary lines found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code

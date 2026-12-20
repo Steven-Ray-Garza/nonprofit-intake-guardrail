@@ -68,7 +68,7 @@ class TestSafetyAudit(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertEqual(data["status"], "PASS")
         self.assertTrue(data["offline_zero_network_verified"])
-        self.assertEqual(set(data["python_files_audited"]), {"core/intake_guardrail.py", "safety_check.py", "tests/test_demo.py", "evals/regression_r3/test_known_defects_r3.py"})
+        self.assertEqual(set(data["python_files_audited"]), {"core/intake_guardrail.py", "core/mcp_server.py", "safety_check.py", "tests/test_demo.py", "tests/test_mcp_server.py", "evals/regression_r3/test_known_defects_r3.py"})
 
     def test_01_audit_detects_prohibited_constructs(self):
         with tempfile.TemporaryDirectory() as tmp:

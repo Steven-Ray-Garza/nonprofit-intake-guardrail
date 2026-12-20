@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "nonprofit-intake-guardrail": {
+      "command": "python",
+      "args": [
+        "REPLACE_WITH_ABSOLUTE_PATH/core/mcp_server.py",
+        "--allowed-dir",
+        "REPLACE_WITH_ABSOLUTE_INTAKE_EXPORT_FOLDER"
+      ],
+      "env": {
+        "INTAKE_ANON_SALT": "REPLACE_WITH_ORGANIZATION_SECRET"
+      }
+    }
+  }
+}

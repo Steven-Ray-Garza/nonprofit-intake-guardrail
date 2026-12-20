@@ -9,6 +9,7 @@
 - [5. Threat model and claim boundaries](#5-threat-model-and-claim-boundaries)
 - [6. Repository layout](#6-repository-layout)
 - [7. Sources for external statements](#7-sources-for-external-statements)
+- [8. Local MCP server (stdio)](#8-local-mcp-server-stdio)
 
 ## 1. Status
 
@@ -75,7 +76,8 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 - `skills/client-intake-guardrail/SKILL.md`: an agentskills.io formatted skill for the drafting step. It does not bundle the script.
 - `tests/test_demo.py`: unit and adversarial tests. `evals/regression_r3/`: black-box suite.
 - `playbooks/`: staff playbook, supervisor answer key, Claude Project instructions. `docs/` is intentionally unused.
-- `safety_check.py` and `.github/workflows/ci.yml`.
+- `core/mcp_server.py`: local stdio MCP server wrapping the guardrail. `mcp/`: IT security manifest and a client config example. `tests/test_mcp_server.py`: protocol and adversarial tests.
+- `safety_check.py` and `.github/workflows/ci.yml` (each job also writes the safety JSON and test summaries to the run summary page).
 - `LICENSE`: Apache License 2.0 text. No copyright holder line has been added; the repository owner should set one.
 
 ## 7. Sources for external statements
@@ -84,3 +86,20 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 - The donor test (green, yellow, red) as described in a third-party setup guide, not Anthropic's own text: https://gadellnet.com/claude-for-nonprofits/
 - The 4D Framework (Delegation, Description, Discernment, Diligence): https://academy.claude.com/collections/nonprofits
 - The Agent Skills frontmatter fields: https://agentskills.io/specification
+
+## 8. Local MCP server (stdio)
+
+`core/mcp_server.py` lets a local AI client (for example Claude Desktop or Claude Code) call the guardrail as two tools over the MCP stdio transport: `triage_intake_record` and `run_queue_sensor_digest`. It speaks newline-delimited JSON-RPC 2.0, advertises protocol revision 2025-06-18, uses only the standard library, and writes only JSON-RPC messages to stdout (diagnostics go to stderr, as the transport rules require).
+
+```bash
+python core/mcp_server.py --allowed-dir /path/to/intake_exports [--audit-log /path/to/audit.jsonl]
+```
+
+Boundaries:
+
+- **Structured-only output.** Responses never contain free text, unknown fields, or raw identifiers, and error messages are fixed text.
+- **Digest confinement.** Without `--allowed-dir`, digest calls are refused. With it, a target must resolve (symlinks followed) inside that directory; parent-directory components and symlinked `.json` files that point outside are refused, and errors never include paths. A local user who can change the folder while the server runs could race the check.
+- **Annotations are not controls.** The MCP specification says clients must treat tool annotations such as `readOnlyHint` as untrusted unless the server is trusted. The server sets them accurately (they turn false when `--audit-log` is used) but the controls are the code paths, which IT should review.
+- **IT approval first.** `mcp/mcp-security-manifest.json` lists what a named reviewer must approve before the command is enabled. `mcp/claude_desktop_config.example.json` is a template with placeholders for the script path, `--allowed-dir`, and `INTAKE_ANON_SALT`.
+- **Not established.** Compatibility with any particular client or with MCP revisions newer than 2025-06-18, independent security review, and real-client safety. The server trusts the process that launches it.
+- **Browser-only workstations.** A locked-down workstation that can only use a browser cannot launch a local stdio command. Those users need a browser-based approach (planned for a later PR) instead of this server.
