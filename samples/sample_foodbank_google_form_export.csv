@@ -1,0 +1,16 @@
+Timestamp,Case Reference,Program Type,Client Name,Household Size,State or County,Documents Provided,Intake Notes,Human Safety Screened,Sensitivity,Estimated Monthly Benefit (USD),Unverified Fields,Queue Backlog Days,Queue As Of (UTC)
+12/18/2026 09:01:12,FS-001,Food Assistance,,3,"Montgomery County, TX",household_size_verified; zip_or_county_confirmed,Prefers pickup on Thursday afternoons,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 09:14:40,FS-002,Food Assistance,,2,"Harris County, TX",household_size_verified; zip_or_county_confirmed,,No,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 09:30:05,FS-003,Food Assistance,Jules Testcase,4,Texas,household_size_verified; zip_or_county_confirmed,Needs low-sodium items,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 10:02:51,BN-004,Benefits Navigation,,1,"Travis County, TX",Photo ID,Applying for SNAP,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 10:20:33,BN-005,Benefits Navigation,,2,"Bexar County, TX",Photo ID; Proof of residency; Income verification,,No,Standard,,monthly_income,1,2026-12-19T06:00:00Z
+12/18/2026 10:41:09,HR-006,Housing Relief,,3,"Dallas County, TX",Photo ID; Income verification,Behind on rent since October,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 11:05:27,FS-001,Food Assistance,,3,"Montgomery County, TX",household_size_verified; zip_or_county_confirmed,Submitted the form twice,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 11:22:48,FS-007,Food Assistance,,5,"Fort Bend County, TX",household_size_verified; zip_or_county_confirmed,,No,Standard,,,1,2026-12-10T00:00:00Z
+12/18/2026 11:40:16,VS-008,Veteran Support,Avery Fakename,1,TX,state_of_residence_confirmed; service_status_self_attestation,"Call me at 210-555-0147 or use SSN 900-00-0001",Yes,Restricted,,,1,2026-12-19T06:00:00Z
+12/18/2026 12:03:59,FS-009,Food Assistance,Skyler Imaginary,2,"Galveston County, TX",household_size_verified; zip_or_county_confirmed,Email me at skyler.imaginary@example.org,No,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 12:31:20,FS-010,Food Assistance,,3,Reese lives near the big oak tree in Conroe,household_size_verified; zip_or_county_confirmed,,No,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 13:02:44,HR-011,Housing Relief,,2,"Lubbock County, TX",Photo ID; Lease or eviction notice; Income verification,I don't want to live anymore,No,Restricted,,,1,2026-12-19T06:00:00Z
+12/18/2026 13:25:31,FS-012,Food Assistance,,4,"Nueces County, TX",household_size_verified; zip_or_county_confirmed,Mentioned running low on food this week,No,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 13:48:02,BN-013,Benefits Navigation,,three,"El Paso County, TX",Photo ID,,Yes,Standard,,,1,2026-12-19T06:00:00Z
+12/18/2026 14:10:55,FS-014,Food Assistance,,6,"Hidalgo County, TX",household_size_verified; zip_or_county_confirmed,,No,Standard,$320.50,,8,2026-12-19T06:00:00Z
