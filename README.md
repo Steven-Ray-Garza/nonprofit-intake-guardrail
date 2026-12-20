@@ -130,7 +130,8 @@ Boundaries:
 
 - **Not a review.** These are pattern and arithmetic checks. A draft can pass all six and still be wrong or unkind. A human must read it.
 - **Syllable heuristic.** The Flesch-Kincaid grade counts vowel groups and drops one trailing silent e, so it miscounts words such as "created" and "business" and can differ from other tools by a grade or more. Treat the ceiling as a coarse screen.
-- **Finite lists.** Paraphrased commitments and unusual PII formats pass. Callback times are recognized only in days. Dates in a draft are flagged on purpose.
+- **Finite lists.** Paraphrased commitments and unusual PII formats pass. Callback times are recognized only in days. Dates in a draft are flagged on purpose. Invisible characters, Unicode spaces, curly quotes, and full-width characters are normalized before the checks, but look-alike letters from other scripts are not folded.
 - **Payload provenance.** The verifier cannot tell whether the payload came from the guardrail or whether drafting was permitted.
 - **CSV scope.** The adapter writes nothing, but the export file stays on disk wherever it is kept and is itself sensitive. It was tested only on a synthetic export, not on real Google Forms or Salesforce files, and a name column makes every row exit 10 by design.
+- **Duplicate urgent submissions.** In a CSV digest, duplicate non-urgent cases are skipped by hashed case reference, but urgent rows are never skipped, so repeated urgent submissions stay visible instead of being suppressed.
 - **Evals.** `evals/claude_output_eval.md` is an empty scaffold: 0 of 15 live runs are done and no score exists.
