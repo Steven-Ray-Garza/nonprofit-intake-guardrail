@@ -10,12 +10,14 @@ Checks:
      (subprocess is permitted only under tests/ and evals/), no eval/exec/__import__/compile,
      no importlib/builtins/runpy/pickle/marshal, no getattr-style lookups of builtins,
      no os.system/os.popen/os.exec*/os.spawn* calls.
-  2. core/intake_guardrail.py: every json.loads uses parse_float=Decimal.
+  2. core/*.py: every json.loads uses parse_float=Decimal.
   3. core/intake_record.schema.json parses, declares Draft 2020-12, and its property list matches
      ALLOWED_TOP_LEVEL_FIELDS in core/intake_guardrail.py.
   4. skills/*/SKILL.md: exactly the allowed frontmatter fields, name matches the directory,
      description within limits, no angle brackets, no allowed-tools, under 200 lines.
-  5. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
+  5. mcp/: the security manifest and the client config example exist, parse, and state the zero-network,
+     confinement, and approval facts the code relies on.
+  6. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
      the first 30 lines when longer than 100 lines; JSON files parse.
 """
 
@@ -231,6 +233,36 @@ def audit_skills(root: Path) -> list[str]:
     return errors
 
 
+def audit_mcp(root: Path) -> list[str]:
+    errors: list[str] = []
+    docs = {}
+    for name in ("mcp-security-manifest.json", "claude_desktop_config.example.json"):
+        path = root / "mcp" / name
+        if not path.exists():
+            errors.append(f"mcp/{name}: missing")
+            continue
+        try:
+            docs[name] = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"mcp/{name}: invalid JSON ({exc.msg})")
+    manifest = docs.get("mcp-security-manifest.json")
+    if isinstance(manifest, dict):
+        posture = manifest.get("runtime_posture", {})
+        if posture.get("network_imports_allowed") is not False or posture.get("third_party_dependencies") != []:
+            errors.append("mcp/mcp-security-manifest.json: runtime_posture must declare zero network imports and zero dependencies")
+        if "--allowed-dir" not in json.dumps(manifest.get("launch", {})):
+            errors.append("mcp/mcp-security-manifest.json: launch must show --allowed-dir")
+        if not manifest.get("approval_prerequisites"):
+            errors.append("mcp/mcp-security-manifest.json: approval_prerequisites must not be empty")
+    config = docs.get("claude_desktop_config.example.json")
+    if isinstance(config, dict):
+        servers = config.get("mcpServers", {})
+        entry = next(iter(servers.values()), {}) if isinstance(servers, dict) and servers else {}
+        if not entry or "--allowed-dir" not in entry.get("args", []) or "INTAKE_ANON_SALT" not in entry.get("env", {}):
+            errors.append("mcp/claude_desktop_config.example.json: must show --allowed-dir and INTAKE_ANON_SALT placeholders")
+    return errors
+
+
 def check_text_hygiene(root: Path) -> tuple[int, list[str]]:
     checked = 0
     errors: list[str] = []
@@ -268,11 +300,12 @@ def main() -> int:
     for path in py_files:
         errors.extend(audit_python(path, root))
     guardrail = root / "core" / "intake_guardrail.py"
-    if guardrail.exists():
-        errors.extend(audit_decimal_parse(guardrail, root))
-    else:
+    if not guardrail.exists():
         errors.append("core/intake_guardrail.py: missing")
+    for core_file in sorted((root / "core").glob("*.py")):
+        errors.extend(audit_decimal_parse(core_file, root))
     errors.extend(audit_schema(root))
+    errors.extend(audit_mcp(root))
     errors.extend(audit_skills(root))
     checked, hygiene = check_text_hygiene(root)
     errors.extend(hygiene)

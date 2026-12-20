@@ -1,0 +1,86 @@
+{
+  "manifest_version": "1",
+  "name": "nonprofit-intake-guardrail-mcp",
+  "version": "1.2.1",
+  "status": "prototype; synthetic tests only; not production-ready; not security-reviewed by an independent party",
+  "purpose": "Local stdio MCP server that wraps core/intake_guardrail.py so an AI client can request structured-only intake triage.",
+  "transport": {
+    "type": "stdio",
+    "protocol_revision": "2025-06-18",
+    "framing": "newline-delimited JSON-RPC 2.0",
+    "stdout": "JSON-RPC messages only",
+    "stderr": "diagnostics only"
+  },
+  "launch": {
+    "command": "python",
+    "args": [
+      "<ABSOLUTE_PATH_TO_REPO>/core/mcp_server.py",
+      "--allowed-dir",
+      "<ABSOLUTE_PATH_TO_INTAKE_EXPORT_FOLDER>"
+    ],
+    "optional_args": [
+      "--audit-log <ABSOLUTE_PATH_TO_JSONL>"
+    ],
+    "environment": {
+      "INTAKE_ANON_SALT": "organization-held secret; prepended before hashing case_ref and file names"
+    },
+    "python_minimum": "3.10"
+  },
+  "runtime_posture": {
+    "third_party_dependencies": [],
+    "network_imports_allowed": false,
+    "process_spawning_imports_allowed": false,
+    "dynamic_execution_allowed": false,
+    "enforced_by": "safety_check.py static AST audit of every Python file; this is a source check, not a sandbox, and does not stop a modified file or a different interpreter",
+    "writes": "none, except an optional audit log named at startup"
+  },
+  "tools": [
+    {
+      "name": "triage_intake_record",
+      "input": "record (object), optional mode, optional now_utc",
+      "output": "sanitized structured guardrail response; free text omitted"
+    },
+    {
+      "name": "run_queue_sensor_digest",
+      "input": "folder, optional mode, optional now_utc",
+      "output": "digest with FILE_<hex> labels; disabled unless --allowed-dir is set"
+    }
+  ],
+  "tool_annotations": "readOnlyHint and the other annotations are untrusted hints under the MCP specification and are not security controls. Review the code paths, not the hints.",
+  "data_classification": {
+    "egress": "structured fields only",
+    "free_text": "omitted from every response",
+    "identifiers": "case_ref hashed to Client_<10 hex>; digest file names hashed to FILE_<10 hex>",
+    "unknown_fields": "scanned and counted, never echoed",
+    "caveat": "pattern detection is a secondary signal, not de-identification; human_safety_screened and field_provenance are unverified declarations"
+  },
+  "confinement": {
+    "digest_requires": "--allowed-dir",
+    "without_allowed_dir": "digest calls are refused (fail closed)",
+    "rules": [
+      "parent-directory components are rejected",
+      "symlinks are resolved and the target must be inside the allowed directory",
+      "symlinked .json files pointing outside the allowed directory cause refusal",
+      "error messages never include file system paths"
+    ],
+    "known_limits": [
+      "time-of-check/time-of-use race if a local user changes the folder while the server runs",
+      "the server trusts its client process and authenticates no one"
+    ]
+  },
+  "approval_prerequisites": [
+    "A named IT or security owner reviews this manifest, core/mcp_server.py, and core/intake_guardrail.py before enabling the command.",
+    "The organization's AI policy permits the structured payload to be used in the chosen AI account (client records are Red under the donor test).",
+    "A human approves running the local command in the client application (for example Claude Desktop or Claude Code) rather than relying on the manifest.",
+    "--allowed-dir points at a dedicated export folder, not a home directory or a drive root.",
+    "INTAKE_ANON_SALT is set and held by the organization.",
+    "Staff are trained that human_safety_screened is an attestation and that pasting raw notes elsewhere defeats the control."
+  ],
+  "not_established": [
+    "real-client safety",
+    "legal or HIPAA compliance",
+    "usability with staff",
+    "client compatibility beyond the 2025-06-18 revision",
+    "independent security review"
+  ]
+}
