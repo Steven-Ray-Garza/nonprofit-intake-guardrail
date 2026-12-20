@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 VERIFIER = ROOT / "core" / "draft_verifier.py"
@@ -480,6 +481,117 @@ class TestCsvAdapter(unittest.TestCase):
             proc = csv_cli("--row", "1", str(SAMPLE_CSV), "--audit-log", tmp)
             self.assertEqual(proc.returncode, 1)
             self.assertEqual(proc.stdout.strip(), "")
+
+
+class TestVerifierHardening(unittest.TestCase):
+    def check(self, draft, brief=None, pl=None):
+        return dv.verify_egress(PAYLOAD if pl is None else pl, draft, brief)
+
+    def test_00_unicode_spaces_and_zero_width_do_not_hide_commitments(self):
+        sneaky = [
+            "You\u00a0are\u00a0approved.", "You\u2009are\u202fapproved.", "You are appr\u200boved.", "gua\u200crantee\u200d this.",
+            "\ufeffYou are approved.", "You\u2019ve been approved.", "You\u2019re definitely eligible.", "Approval\u3000is confirmed.",
+            "YOU\u00a0ARE\u00a0APPROVED", "You are appro\u00advedn't. You are approved.",
+        ]
+        for phrase in sneaky:
+            rc, r = self.check("We will call in 7 days. " + phrase)
+            self.assertEqual(rc, 15, phrase)
+            self.assertIn("commitment_language", {v["check"] for v in r["violations"]}, phrase)
+            self.assertIn("draft_text", r["metrics"]["normalized_fields"], phrase)
+            self.assertNotIn("approved", json.dumps(r))
+        rc, r = self.check(GOOD_DRAFT, brief="You\u00a0are\u00a0approved.")
+        self.assertEqual(r["violations"][0]["field"], "staff_brief_text")
+
+    def test_01_promise_drift_sees_through_unicode_forms(self):
+        for draft in ("We will call in 3\u00a0days.", "We will call in 3\u200b days.", "We will call in \uff13 days.", "We will call in 3\u20137 days.",
+                      "We will call in 3\u2013\u200b7 days."):
+            rc, r = self.check(draft)
+            self.assertIn("PROMISE_DRIFT_STANDARD_QUOTED", codes(r), draft)
+        self.assertEqual(self.check("We will call in about \uff17\u00a0business days.")[0], 0)
+
+    def test_02_placeholder_marker_survives_invisible_characters(self):
+        pl = payload(unverified_estimates=["monthly_income"])
+        self.assertEqual(self.check(GOOD_DRAFT + " [STAFF_\u200bVERIFY: income]", pl=pl)[0], 0)
+        self.assertEqual(self.check(GOOD_DRAFT, brief="[STAFF_VERIFY\uff1a income]", pl=pl)[0], 0)
+        self.assertEqual(self.check(GOOD_DRAFT, pl=pl)[0], 15)
+
+    def test_03_pii_echo_sees_through_invisible_characters(self):
+        for text in ("SSN 123-45-\u200b6789", "call 210\u00a0555\u00a00147", "write jo.sample@exa\u200bmple.org", "id \uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19"):
+            rc, r = self.check("We will call in 7 days. " + text)
+            self.assertEqual(rc, 15, text)
+            self.assertIn("PII_PATTERN_IN_TEXT", codes(r), text)
+            blob = json.dumps(r)
+            for raw in ("123-45", "210", "jo.sample", "123456789"):
+                self.assertNotIn(raw, blob)
+
+    def test_04_normalization_function_is_stable_and_ascii_safe(self):
+        out = dv.normalize_egress_text("\u2018hi\u2019 \u201cthere\u201d\u2014ok\u00a0now\u200b\x00\u2028end")
+        self.assertEqual(out, "'hi' \"there\"-ok now\nend")
+        self.assertEqual(dv.normalize_egress_text(out), out)
+        self.assertEqual(dv.normalize_egress_text("plain"), "plain")
+
+    def test_05_malformed_and_non_finite_currency_is_unverifiable_not_an_exception(self):
+        pl = payload(estimated_monthly_benefit_usd="1000")
+        for bad in ("$1,000.00.50", "$NaN", "$nan", "$Infinity", "$inf", "$1,00", "$12,34,567", "$1.2.3", "$5k", "$3M", "1,000.00.50 dollars"):
+            rc, r = self.check("We will call in 7 days, about " + bad + ".", pl=pl)
+            self.assertEqual(rc, 15, bad)
+            self.assertEqual(codes(r), ["CURRENCY_UNVERIFIABLE"], bad)
+            self.assertNotIn("NaN", json.dumps(r))
+        for ok in ("$1,000", "$1000", "$1,000.00", "$1000.0"):
+            self.assertEqual(self.check("We will call in 7 days, about " + ok + ".", pl=pl)[0], 0, ok)
+        rc, r = self.check("We will call in 7 days, about $" + "9" * 5000 + ".", pl=pl)
+        self.assertEqual((rc, codes(r)), (15, ["CURRENCY_MISMATCH"]))
+        rc, r = self.check("We will call in " + "9" * 5000 + " days or 7 days.", pl=pl)  # a huge number must not raise
+        self.assertEqual((rc, r["status"]), (0, "EGRESS_VERIFIED"))
+
+    def test_06_unexpected_internal_error_fails_closed_without_echo(self):
+        with mock.patch.object(dv, "readability_stats", side_effect=RuntimeError("Jordan-Example-123-45-6789")):
+            rc, r = dv.verify_egress(PAYLOAD, "We will call in 7 days.", None)
+        self.assertEqual((rc, r["status"], codes(r)), (15, "EGRESS_POLICY_VIOLATION", ["VERIFIER_INTERNAL_ERROR"]))
+        self.assertNotIn("Jordan", json.dumps(r))
+        self.assertEqual(set(r["checks"].values()), {"FAIL"})
+
+    def test_07_audit_decimal_parse_covers_json_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "core").mkdir()
+            cases = {
+                "a.py": ("import json\njson.load(f)\n", True),
+                "b.py": ("import json\nfrom decimal import Decimal\njson.load(f, parse_float=Decimal)\n", False),
+                "c.py": ("import json\njson.loads('1')\njson.load(f, parse_float=float)\n", True),
+                "d.py": ("import json\nfrom decimal import Decimal\njson.loads('1', parse_float=Decimal)\n", False),
+            }
+            for name, (src, flagged) in cases.items():
+                (root / "core" / name).write_text(src)
+                errors = sc.audit_decimal_parse(root / "core" / name, root)
+                self.assertEqual(bool(errors), flagged, (name, errors))
+        for core_file in sorted((ROOT / "core").glob("*.py")):
+            self.assertEqual(sc.audit_decimal_parse(core_file, ROOT, require_call=core_file.name == "intake_guardrail.py"), [], core_file.name)
+
+    def test_08_indirect_write_bans(self):
+        banned = {
+            "a.py": "import sqlite3\n", "b.py": "import shelve\n", "c.py": "import dbm\n", "d.py": "import dbm.dumb\n",
+            "e.py": "from sqlite3 import connect\n", "f.py": "import logging\nlogging.FileHandler('x')\n",
+            "g.py": "from logging import FileHandler\n", "h.py": "import logging.handlers\nlogging.handlers.RotatingFileHandler('x')\n",
+            "i.py": "import os\nos.open('x', 0)\n", "j.py": "import os\nos.write(1, b'x')\n", "k.py": "from os import open\n",
+            "l.py": "from os import write\n", "m.py": "import logging\nlogging.basicConfig(filename='x')\n", "n.py": "import os\nos.fdopen(1, 'w')\n",
+            "o.py": "import os\nos.pwrite(1, b'x', 0)\n",
+        }
+        fine = {
+            "p.py": "import logging\nlog = logging.getLogger('x')\nlog.warning('y')\n", "q.py": "import os\nos.environ.get('X')\n",
+            "r.py": "import sys\nsys.stdout.buffer.write(b'x')\n", "s.py": "import logging\nlogging.basicConfig(level=10)\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "core").mkdir()
+            for name, src in banned.items():
+                (root / "core" / name).write_text(src)
+                self.assertTrue(sc.audit_no_disk_write(root / "core" / name, root), name)
+            for name, src in fine.items():
+                (root / "core" / name).write_text(src)
+                self.assertEqual(sc.audit_no_disk_write(root / "core" / name, root), [], name)
+        for rel in sc.NO_WRITE_FILES:
+            self.assertEqual(sc.audit_no_disk_write(ROOT / rel, ROOT), [], rel)
 
 
 class TestEvalScaffold(unittest.TestCase):
