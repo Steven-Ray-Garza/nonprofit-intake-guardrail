@@ -11,6 +11,7 @@
 - [7. Sources for external statements](#7-sources-for-external-statements)
 - [8. Local MCP server (stdio)](#8-local-mcp-server-stdio)
 - [9. Egress verifier and CSV adapter](#9-egress-verifier-and-csv-adapter)
+- [10. Glass-Box simulator and assurance CI](#10-glass-box-simulator-and-assurance-ci)
 
 ## 1. Status
 
@@ -77,10 +78,13 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 - `samples/`: seven synthetic samples, 01 to 07: six JSON scenarios (01 pass, 02 hold, 03 PII, 04 urgent, 05 repeat gap, 07 unscreened) and 06, a Markdown case study.
 - `skills/client-intake-guardrail/SKILL.md`: an agentskills.io formatted skill for the drafting step. It does not bundle the script.
 - `tests/test_demo.py`: unit and adversarial tests. `evals/regression_r3/`: black-box suite.
-- `playbooks/`: staff playbook, supervisor answer key, Claude Project instructions. `docs/` is intentionally unused.
+- `playbooks/`: staff playbook, supervisor answer key, Claude Project instructions.
 - `core/draft_verifier.py`: deterministic egress checks on AI drafts. `core/csv_ingest.py` and `samples/sample_foodbank_google_form_export.csv`: in-memory CSV adapter and a 15-row synthetic export. `evals/claude_output_eval.md`: an empty scorecard for live runs. `tests/test_egress_and_csv.py`: their tests.
 - `core/mcp_server.py`: local stdio MCP server wrapping the guardrail. `mcp/`: IT security manifest and a client config example. `tests/test_mcp_server.py`: protocol and adversarial tests.
 - `safety_check.py` and `.github/workflows/ci.yml` (each job also writes the safety JSON and test summaries to the run summary page).
+- `docs/`: the zero-network Glass-Box simulator (`index.html`, `styles.css`, `app.js`, and `guardrail_browser.js`, a JavaScript mirror of the guardrail, verifier and CSV adapter).
+- `evals/differential_parity.py`, `evals/surge_replay.py`, `evals/mutation_audit.py`: Python-to-JavaScript parity, a 1,000-case surge replay, and an 8-mutant audit of the test suites.
+- `.github/workflows/assurance.yml` (runs the three `evals/` scripts) and `.github/workflows/pages.yml` (deploys `docs/` to GitHub Pages).
 - `LICENSE`: Apache License 2.0 text. No copyright holder line has been added; the repository owner should set one.
 
 ## 7. Sources for external statements
@@ -92,7 +96,7 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 
 ## 8. Local MCP server (stdio)
 
-`core/mcp_server.py` lets a local AI client (for example Claude Desktop or Claude Code) call the guardrail as two tools over the MCP stdio transport: `triage_intake_record` and `run_queue_sensor_digest`. It speaks newline-delimited JSON-RPC 2.0, advertises protocol revision 2025-06-18, uses only the standard library, and writes only JSON-RPC messages to stdout (diagnostics go to stderr, as the transport rules require).
+`core/mcp_server.py` lets a local AI client (for example Claude Desktop or Claude Code) call the guardrail as three tools over the MCP stdio transport: `triage_intake_record`, `run_queue_sensor_digest`, and `verify_draft_egress`. It speaks newline-delimited JSON-RPC 2.0, advertises protocol revision 2025-06-18, uses only the standard library, and writes only JSON-RPC messages to stdout (diagnostics go to stderr, as the transport rules require).
 
 ```bash
 python core/mcp_server.py --allowed-dir /path/to/intake_exports [--audit-log /path/to/audit.jsonl]
@@ -105,7 +109,7 @@ Boundaries:
 - **Annotations are not controls.** The MCP specification says clients must treat tool annotations such as `readOnlyHint` as untrusted unless the server is trusted. The server sets them accurately (they turn false when `--audit-log` is used) but the controls are the code paths, which IT should review.
 - **IT approval first.** `mcp/mcp-security-manifest.json` lists what a named reviewer must approve before the command is enabled. `mcp/claude_desktop_config.example.json` is a template with placeholders for the script path, `--allowed-dir`, and `INTAKE_ANON_SALT`.
 - **Not established.** Compatibility with any particular client or with MCP revisions newer than 2025-06-18, independent security review, and real-client safety. The server trusts the process that launches it.
-- **Browser-only workstations.** A locked-down workstation that can only use a browser cannot launch a local stdio command. Those users need a browser-based approach (planned for a later PR) instead of this server.
+- **Browser-only workstations.** A locked-down workstation that can only use a browser cannot launch a local stdio command. Those users can try the browser-based Glass-Box simulator in section 10 to see the same controls, but it is a demonstration and does not replace running the local script.
 
 ## 9. Egress verifier and CSV adapter
 
@@ -135,3 +139,40 @@ Boundaries:
 - **CSV scope.** The adapter writes nothing, but the export file stays on disk wherever it is kept and is itself sensitive. It was tested only on a synthetic export, not on real Google Forms or Salesforce files, and a name column makes every row exit 10 by design.
 - **Duplicate urgent submissions.** In a CSV digest, duplicate non-urgent cases are skipped by hashed case reference, but urgent rows are never skipped, so repeated urgent submissions stay visible instead of being suppressed.
 - **Evals.** `evals/claude_output_eval.md` is an empty scaffold: 0 of 15 live runs are done and no score exists.
+
+## 10. Glass-Box simulator and assurance CI
+
+The `docs/` folder is a static page that shows the guardrail working in three panes: a local staff vault (the intake form, five presets that match `samples/01` to `04` and `07`, and a CSV picker), a fail-closed interlock (the live SHA-256 of the case reference, a Red/Yellow/Green badge, the exit code, and a **Copy Safe Payload for Claude** button that stays disabled whenever `ai_drafting_allowed` is false), and the cloud payload with an egress verifier sandbox. The page makes no network calls: its Content Security Policy sets `connect-src 'none'`, it loads no external scripts, styles, fonts, or images, and `safety_check.py` audits `docs/` for those rules.
+
+Intended URL: https://steven-ray-garza.github.io/nonprofit-intake-guardrail/. The URL goes live only after this change merges to `main` and GitHub Pages is enabled in the repository settings (Source: GitHub Actions). Until then, open `docs/index.html` from a local checkout.
+
+### 30-second walkthrough
+
+1. Open the page and click the first preset. The badge is green, the payload shows `sanitized_notes` as `[FREE_TEXT_OMITTED_LOCAL_ONLY]`, and the copy button is enabled.
+2. Click the fourth preset (urgent self-harm note). The badge turns red, the exit code is 11, and the copy button is disabled.
+3. Click the third and fifth presets. Exit 10 (privacy scrub) and exit 14 (unscreened free text) also block the copy button.
+4. Go back to the first preset and click **Load Hallucinated Draft** in the right pane. The verifier lists `COMMITMENT_APPROVED` and `CURRENCY_MISMATCH`. **Load Compliant Draft** passes.
+5. Pick the second preset and move the backlog slider. The honest callback estimate in the payload changes with it.
+6. Choose `samples/sample_foodbank_google_form_export.csv` in the CSV box. Pick a row to inspect it, for example row 12, which is the urgent one.
+
+### Assurance CI
+
+`.github/workflows/assurance.yml` runs on every pull request and every push to `main`, using Python 3.12 and Node.js 20. It writes results to a temporary evidence file outside the repository and uploads it as an artifact.
+
+| Check | What it shows |
+| :--- | :--- |
+| `node --check` on both `docs/*.js` files | The browser code parses |
+| `evals/differential_parity.py` | The JavaScript mirror matches the Python code on the same vectors (`r3` cases, samples, seeded fuzz, Unicode and currency egress vectors, hashes, CSV) |
+| `evals/surge_replay.py` | A deterministic 1,000-case surge: zero PII leaks, duplicates skipped, duplicate urgent records kept, within a time budget |
+| `evals/mutation_audit.py` | Eight single-line security regressions, each applied to a temporary copy, are caught by the real test suites |
+
+`.github/workflows/pages.yml` publishes `docs/` through GitHub Pages and runs on pushes to `main` and manual dispatch.
+
+### Claim boundaries
+
+- The page is a synthetic demonstration. Do not enter real client information. It does not replace running the local Python script and grants no approval.
+- The JavaScript is a mirror. Parity is shown only for the vectors the parity run covers; exotic Unicode digits, exotic case folding, and decimals beyond 28 digits are not exercised.
+- The page logic was smoke-tested against a Node stub DOM, not in a live browser, and no screenshot or accessibility audit has been done.
+- The mutation audit measures eight chosen regressions, not every possible one. Throughput numbers from the surge replay are not evidence of real-world capacity.
+- Pattern detection is a secondary signal, not de-identification. `human_safety_screened` and `field_provenance` are declarations nothing can verify, so ticking the screened box in the simulator changes the result by design.
+- Passing tests are not evidence of real-client safety, HIPAA or other legal compliance, usability with staff, or effectiveness.
