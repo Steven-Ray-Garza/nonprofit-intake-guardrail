@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Glass-Box Intake Guardrail Simulator</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+<h1>Glass-Box Intake Guardrail Simulator</h1>
+<p class="lede">Nothing you type here leaves this page. There is no network access: the Content Security Policy blocks every connection, and the code is a readable JavaScript mirror of the Python guardrail. Synthetic demonstration only. Not for real client records. A passing result is not an eligibility decision, a safety review, or legal compliance.</p>
+<noscript><p class="warn">This simulator needs JavaScript. Nothing is sent anywhere either way.</p></noscript>
+</header>
+
+<main class="panes">
+
+<section class="pane" id="pane-vault" aria-labelledby="h-vault">
+<h2 id="h-vault">1. Local Staff Vault</h2>
+<p class="hint">This pane stands in for your secure CRM. Raw text stays here.</p>
+
+<h3>One-click synthetic presets</h3>
+<div class="presets" id="presets" role="group" aria-label="Synthetic presets"></div>
+
+<h3>Intake record</h3>
+<div class="form">
+<label for="f-case-ref">Case reference</label>
+<input id="f-case-ref" type="text" autocomplete="off" maxlength="128">
+
+<label for="f-client-name">Client name (optional)</label>
+<input id="f-client-name" type="text" autocomplete="off">
+
+<label for="f-program">Program type</label>
+<select id="f-program">
+<option value="food_assistance">food_assistance</option>
+<option value="benefits_navigation">benefits_navigation</option>
+<option value="housing_relief">housing_relief</option>
+<option value="veteran_support">veteran_support</option>
+</select>
+
+<label for="f-state">State or county</label>
+<input id="f-state" type="text" autocomplete="off">
+
+<label for="f-household">Household size</label>
+<input id="f-household" type="number" min="1" max="99" step="1">
+
+<label for="f-sensitivity">Sensitivity</label>
+<select id="f-sensitivity">
+<option value="STANDARD">STANDARD</option>
+<option value="RESTRICTED">RESTRICTED</option>
+</select>
+
+<label for="f-notes">Intake notes (free text, never leaves this pane)</label>
+<textarea id="f-notes" rows="5"></textarea>
+
+<label for="f-docs">Documents provided (comma separated)</label>
+<input id="f-docs" type="text" autocomplete="off">
+
+<label for="f-benefit">Estimated monthly benefit USD (optional)</label>
+<input id="f-benefit" type="text" autocomplete="off" inputmode="decimal">
+
+<label for="f-backlog">Queue backlog days: <output id="f-backlog-out" for="f-backlog">0.0</output></label>
+<input id="f-backlog" type="range" min="0" max="14" step="0.1" value="0">
+
+<label class="check" for="f-screened"><input id="f-screened" type="checkbox"> human_safety_screened (an unverified attestation that a trained person read the note)</label>
+
+<label for="f-mode">Mode</label>
+<select id="f-mode">
+<option value="MODE_COMMIT">MODE_COMMIT</option>
+<option value="MODE_EXPLORATORY">MODE_EXPLORATORY</option>
+</select>
+
+<label for="f-now">Clock (UTC, ISO 8601)</label>
+<div class="row">
+<input id="f-now" type="text" autocomplete="off" spellcheck="false">
+<button type="button" id="b-pin" class="small">Use sample time</button>
+</div>
+
+<label for="f-salt">Anonymous-id salt (optional, mirrors INTAKE_ANON_SALT)</label>
+<input id="f-salt" type="text" autocomplete="off" spellcheck="false">
+</div>
+
+<h3>CSV export</h3>
+<div class="drop" id="drop" tabindex="0" role="button" aria-label="Drop a CSV file here or press Enter to choose one">
+<p>Drop a CSV here, or choose a file. It is read in memory and never uploaded.</p>
+<input id="f-csv" type="file" accept=".csv,text/csv">
+</div>
+<div id="csv-summary" class="csv" aria-live="polite"></div>
+<label for="f-row" id="l-row" hidden>Inspect CSV row</label>
+<select id="f-row" hidden></select>
+</section>
+
+<section class="pane" id="pane-wall" aria-labelledby="h-wall">
+<h2 id="h-wall">2. Cryptographic and Fail-Closed Interlock</h2>
+<p class="hint">The gate decides what may leave. The hash below is what replaces the case reference.</p>
+
+<div id="badge" class="badge zone-none" role="status" aria-live="polite">WAITING</div>
+<dl class="facts">
+<dt>Exit code</dt><dd id="o-exit">-</dd>
+<dt>Status</dt><dd id="o-status">-</dd>
+<dt>Reason</dt><dd id="o-reason">-</dd>
+<dt>AI drafting allowed</dt><dd id="o-ai">-</dd>
+<dt>Redacted categories</dt><dd id="o-cats">-</dd>
+</dl>
+
+<h3>Live SHA-256 of the case reference</h3>
+<dl class="facts">
+<dt>Input</dt><dd id="o-hash-in" class="mono">-</dd>
+<dt>SHA-256</dt><dd id="o-hash" class="mono wrap">-</dd>
+<dt>Anonymous id</dt><dd id="o-anon" class="mono">-</dd>
+<dt>Matches gate output</dt><dd id="o-anon-ok">-</dd>
+</dl>
+
+<button type="button" id="b-copy" class="primary" disabled>Copy Safe Payload for Claude</button>
+<p id="o-copy-msg" class="hint" aria-live="polite"></p>
+
+<div id="digest" class="csv" aria-live="polite"></div>
+</section>
+
+<section class="pane" id="pane-cloud" aria-labelledby="h-cloud">
+<h2 id="h-cloud">3. Cloud Payload and Egress Verifier</h2>
+<p class="hint">Only this structured block may be pasted to the AI assistant. Free text is never included.</p>
+
+<h3>safe_for_claude_payload</h3>
+<pre id="o-payload" class="payload" tabindex="0">(nothing yet)</pre>
+
+<h3>Egress verifier sandbox</h3>
+<p class="hint">Paste or load an AI draft. The verifier checks it against the payload before anyone sends it.</p>
+<label for="v-draft">Draft message</label>
+<textarea id="v-draft" rows="5"></textarea>
+<label for="v-brief">Staff brief (optional)</label>
+<textarea id="v-brief" rows="2"></textarea>
+<div class="row">
+<button type="button" id="b-hall" class="small">Load Hallucinated Draft</button>
+<button type="button" id="b-good" class="small">Load Compliant Draft</button>
+<button type="button" id="b-clear" class="small">Clear</button>
+</div>
+<div id="v-badge" class="badge zone-none" role="status" aria-live="polite">NO DRAFT</div>
+<ul id="v-list" class="viol"></ul>
+<p class="hint" id="v-note"></p>
+</section>
+
+</main>
+
+<footer class="foot">
+<h2>Claim boundaries</h2>
+<ul>
+<li>Synthetic demonstration only. Do not enter real client information.</li>
+<li>This page mirrors the Python guardrail. It does not replace running the local script and grants no approval.</li>
+<li>Pattern detection is a secondary signal, not de-identification. human_safety_screened and field_provenance are declarations nothing can verify.</li>
+<li>The egress verifier is a deterministic pattern check. A pass does not mean a draft is good or safe to send.</li>
+<li>Passing tests are not evidence of real-client safety, legal compliance, or effectiveness.</li>
+</ul>
+</footer>
+
+<script src="guardrail_browser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

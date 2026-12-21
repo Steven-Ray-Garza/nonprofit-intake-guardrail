@@ -1,0 +1,97 @@
+name: Assurance
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  assurance:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONWARNINGS: "error::ResourceWarning"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Syntax check browser JavaScript
+        run: |
+          set +e
+          node --check docs/guardrail_browser.js
+          rc=$?
+          if [ "$rc" -eq 0 ]; then node --check docs/app.js; rc=$?; fi
+          {
+            echo "### node --check docs/*.js - exit $rc"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Python-to-JavaScript differential parity
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          python evals/differential_parity.py --evidence "$RUNNER_TEMP/ASSURANCE_EVIDENCE.json" > "$RUNNER_TEMP/differential_parity.json" 2> "$RUNNER_TEMP/differential_parity.err"
+          rc=$?
+          cat "$RUNNER_TEMP/differential_parity.json"
+          cat "$RUNNER_TEMP/differential_parity.err"
+          {
+            echo "### differential_parity - exit $rc"
+            echo '```json'
+            cat "$RUNNER_TEMP/differential_parity.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: 1,000-case surge replay
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          python evals/surge_replay.py --evidence "$RUNNER_TEMP/ASSURANCE_EVIDENCE.json" > "$RUNNER_TEMP/surge_replay.json" 2> "$RUNNER_TEMP/surge_replay.err"
+          rc=$?
+          cat "$RUNNER_TEMP/surge_replay.json"
+          cat "$RUNNER_TEMP/surge_replay.err"
+          {
+            echo "### surge_replay - exit $rc"
+            echo '```json'
+            cat "$RUNNER_TEMP/surge_replay.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Mutation audit (8 mutants)
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          python evals/mutation_audit.py --evidence "$RUNNER_TEMP/ASSURANCE_EVIDENCE.json" > "$RUNNER_TEMP/mutation_audit.json" 2> "$RUNNER_TEMP/mutation_audit.err"
+          rc=$?
+          cat "$RUNNER_TEMP/mutation_audit.json"
+          cat "$RUNNER_TEMP/mutation_audit.err"
+          {
+            echo "### mutation_audit - exit $rc"
+            echo '```json'
+            cat "$RUNNER_TEMP/mutation_audit.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Upload assurance evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: assurance-evidence
+          path: ${{ runner.temp }}/ASSURANCE_EVIDENCE.json
+          if-no-files-found: warn

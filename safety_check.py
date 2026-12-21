@@ -23,13 +23,19 @@ Checks:
      description within limits, no angle brackets, no allowed-tools, under 200 lines.
   5. mcp/: the security manifest and the client config example exist, parse, and state the zero-network,
      confinement, and approval facts the code relies on.
-  6. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
+  6. docs/: index.html carries the exact Content-Security-Policy meta tag (connect-src 'none'), no inline
+     <script> or <style>, no inline on* handlers or style attributes, no external script/link/img references;
+     docs/*.js bans network and worker primitives, eval, new Function, innerHTML, outerHTML,
+     insertAdjacentHTML, document.write, dynamic import and http(s) URLs; docs/*.css bans @import and
+     external URLs. A source check, not a browser sandbox.
+  7. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
      the first 30 lines when longer than 100 lines; JSON files parse.
 """
 
 from __future__ import annotations
 
 import ast
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -321,6 +327,117 @@ def audit_mcp(root: Path) -> list[str]:
     return errors
 
 
+DOCS_CSP = (
+    "default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "object-src 'none'; base-uri 'none'; form-action 'none'"
+)
+DOCS_JS_BANNED = (
+    (re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|SharedWorker|Worker)\b"), "network or worker primitive"),
+    (re.compile(r"\b(?:eval|innerHTML|outerHTML|insertAdjacentHTML)\b"), "dynamic code or markup injection"),
+    (re.compile(r"\bnew\s+Function\b|\bFunction\s*\("), "Function constructor"),
+    (re.compile(r"\bdocument\s*\.\s*write(?:ln)?\b"), "document.write"),
+    (re.compile(r"\bimport\s*\("), "dynamic import"),
+    (re.compile(r"https?://", re.IGNORECASE), "external URL"),
+)
+DOCS_CSS_BANNED = (
+    (re.compile(r"@import\b", re.IGNORECASE), "CSS @import"),
+    (re.compile(r"https?://", re.IGNORECASE), "external URL"),
+    (re.compile(r"url\(\s*['\"]?\s*//"), "protocol-relative url()"),
+)
+_EXTERNAL_REF = re.compile(r"^\s*(?:[a-zA-Z][a-zA-Z0-9+.\-]*:|//)")
+
+
+class _DocsHtmlAudit(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.csp: list[str] = []
+        self.errors: list[str] = []
+        self.scripts = 0
+        self._in_script = False
+        self._in_style = False
+
+    def _external(self, tag: str, attr: str, value: str | None, allow_data: bool = False) -> None:
+        if value is None:
+            return
+        if allow_data and value.strip().lower().startswith("data:"):
+            return
+        if _EXTERNAL_REF.match(value):
+            self.errors.append("external %s %s reference" % (tag, attr))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        names = {k.lower(): v for k, v in attrs}
+        for key in names:
+            if key.startswith("on"):
+                self.errors.append("inline event handler %s on <%s>" % (key, tag))
+        if "style" in names:
+            self.errors.append("inline style attribute on <%s>" % tag)
+        if tag == "meta" and (names.get("http-equiv") or "").strip().lower() == "content-security-policy":
+            self.csp.append(names.get("content") or "")
+        elif tag == "script":
+            self.scripts += 1
+            self._in_script = True
+            if names.get("src") is None:
+                self.errors.append("inline <script> block")
+            else:
+                self._external("script", "src", names.get("src"))
+        elif tag == "link":
+            self._external("link", "href", names.get("href"))
+        elif tag == "img":
+            self._external("img", "src", names.get("src"), allow_data=True)
+        elif tag == "style":
+            self._in_style = True
+            self.errors.append("inline <style> block")
+        elif tag in ("iframe", "frame", "object", "embed", "base", "form"):
+            self.errors.append("banned <%s> element" % tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_script = False
+        elif tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script and data.strip():
+            self.errors.append("inline <script> block")
+
+
+def audit_docs(root: Path) -> list[str]:
+    """Static audit of docs/: exact CSP, no inline or external code, no network primitives. Source check only."""
+    docs = root / "docs"
+    if not docs.is_dir():
+        return []
+    errors: list[str] = []
+    index = docs / "index.html"
+    if not index.is_file():
+        return ["docs/index.html: missing"]
+    try:
+        text = index.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ["docs/index.html: unreadable"]
+    parser = _DocsHtmlAudit()
+    parser.feed(text)
+    parser.close()
+    if len(parser.csp) != 1:
+        errors.append("docs/index.html: expected exactly one Content-Security-Policy meta tag, found %d" % len(parser.csp))
+    elif parser.csp[0] != DOCS_CSP:
+        errors.append("docs/index.html: Content-Security-Policy differs from the required exact policy")
+    if parser.scripts == 0:
+        errors.append("docs/index.html: no external script reference found")
+    for message in sorted(set(parser.errors)):
+        errors.append("docs/index.html: " + message)
+    for path in sorted(docs.glob("*.js")):
+        body = path.read_text(encoding="utf-8")
+        for pattern, label in DOCS_JS_BANNED:
+            if pattern.search(body):
+                errors.append("docs/%s: banned %s" % (path.name, label))
+    for path in sorted(docs.glob("*.css")):
+        body = path.read_text(encoding="utf-8")
+        for pattern, label in DOCS_CSS_BANNED:
+            if pattern.search(body):
+                errors.append("docs/%s: banned %s" % (path.name, label))
+    return errors
+
+
 def check_text_hygiene(root: Path) -> tuple[int, list[str]]:
     checked = 0
     errors: list[str] = []
@@ -369,6 +486,7 @@ def main() -> int:
     errors.extend(audit_schema(root))
     errors.extend(audit_mcp(root))
     errors.extend(audit_skills(root))
+    errors.extend(audit_docs(root))
     checked, hygiene = check_text_hygiene(root)
     errors.extend(hygiene)
     report = {
