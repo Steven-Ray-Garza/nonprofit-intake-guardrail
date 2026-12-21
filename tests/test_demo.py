@@ -68,7 +68,7 @@ class TestSafetyAudit(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertEqual(data["status"], "PASS")
         self.assertTrue(data["offline_zero_network_verified"])
-        self.assertEqual(set(data["python_files_audited"]), {"core/intake_guardrail.py", "core/mcp_server.py", "core/draft_verifier.py", "core/csv_ingest.py", "safety_check.py", "tests/test_demo.py", "tests/test_mcp_server.py", "tests/test_egress_and_csv.py", "evals/regression_r3/test_known_defects_r3.py"})
+        self.assertEqual(set(data["python_files_audited"]), {"core/intake_guardrail.py", "core/mcp_server.py", "core/draft_verifier.py", "core/csv_ingest.py", "safety_check.py", "tests/test_demo.py", "tests/test_mcp_server.py", "tests/test_egress_and_csv.py", "evals/regression_r3/test_known_defects_r3.py", "evals/differential_parity.py", "evals/surge_replay.py", "evals/mutation_audit.py"})
 
     def test_01_audit_detects_prohibited_constructs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,6 +94,120 @@ class TestSafetyAudit(unittest.TestCase):
             self.assertEqual(sc.audit_python(root / "ok.py", root), [])
             (root / "t.py").write_text("import json\njson.loads('1')\n")
             self.assertTrue(sc.audit_decimal_parse(root / "t.py", root))
+
+    def docs_tree(self, root, index=None, js="var ok = document.getElementById('x');\nok.textContent = 'evaluate';\n", css="body { color: #111; }\n"):
+        page = index
+        if page is None:
+            page = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n'
+                    '<meta http-equiv="Content-Security-Policy" content="' + sc.DOCS_CSP + '">\n'
+                    '<link rel="stylesheet" href="styles.css"></head>\n<body><img src="data:image/png;base64,AA==" alt="">'
+                    '<script src="app.js"></script></body></html>\n')
+        docs = root / "docs"
+        docs.mkdir(parents=True, exist_ok=True)
+        (docs / "index.html").write_text(page)
+        (docs / "app.js").write_text(js)
+        (docs / "styles.css").write_text(css)
+
+    def test_02_docs_audit_accepts_clean_pages(self):
+        self.assertIn("connect-src 'none'", sc.DOCS_CSP)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(sc.audit_docs(root), [])
+            self.docs_tree(root)
+            self.assertEqual(sc.audit_docs(root), [])
+        self.assertEqual(sc.audit_docs(ROOT), [])
+
+    def test_03_docs_audit_rejects_missing_or_weakened_csp(self):
+        good = sc.DOCS_CSP
+        meta = '<meta http-equiv="Content-Security-Policy" content="%s">'
+        shell = '<!DOCTYPE html><html><head>%s</head><body><script src="app.js"></script></body></html>\n'
+        variants = {
+            "missing": shell % "",
+            "weakened_connect": shell % (meta % good.replace("connect-src 'none'", "connect-src *")),
+            "connect_removed": shell % (meta % good.replace("connect-src 'none'; ", "")),
+            "unsafe_inline": shell % (meta % good.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")),
+            "reordered": shell % (meta % "; ".join(reversed(good.split("; ")))),
+            "duplicated": shell % ((meta % good) * 2),
+            "wrong_header": shell % ('<meta http-equiv="X-Policy" content="%s">' % good),
+        }
+        for name, page in variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root, index=page)
+                errors = sc.audit_docs(root)
+                self.assertTrue(any("Content-Security-Policy" in e for e in errors), (name, errors))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            self.assertEqual(sc.audit_docs(Path(tmp)), ["docs/index.html: missing"])
+
+    def test_04_docs_audit_rejects_inline_and_external_html(self):
+        csp = '<meta http-equiv="Content-Security-Policy" content="%s">' % sc.DOCS_CSP
+        shell = '<!DOCTYPE html><html><head>' + csp + '%s</head><body>%s<script src="app.js"></script></body></html>\n'
+        bad = {
+            "inline_script": shell % ("", "<script>var a = 1;</script>"),
+            "onclick": shell % ("", '<button onclick="go()">x</button>'),
+            "onchange": shell % ("", '<input onchange="go()">'),
+            "external_script": shell % ("", '<script src="https://cdn.example.org/x.js"></script>'),
+            "http_script": shell % ("", '<script src="http://example.org/x.js"></script>'),
+            "protocol_relative_script": shell % ("", '<script src="//cdn.example.org/x.js"></script>'),
+            "external_link": shell % ('<link rel="stylesheet" href="https://example.org/s.css">', ""),
+            "external_img": shell % ("", '<img src="https://example.org/a.png" alt="">'),
+            "inline_style_block": shell % ("<style>body { color: red; }</style>", ""),
+            "inline_style_attr": shell % ("", '<p style="color: red">x</p>'),
+            "iframe": shell % ("", '<iframe src="x.html"></iframe>'),
+            "base_tag": shell % ('<base href="x/">', ""),
+        }
+        for name, page in bad.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root, index=page)
+                self.assertTrue(sc.audit_docs(root), name)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.docs_tree(root, index=shell % ('<link rel="stylesheet" href="styles.css">', '<img src="data:image/png;base64,AA==" alt="">'))
+            self.assertEqual(sc.audit_docs(root), [])
+
+    def test_05_docs_audit_rejects_script_and_style_hazards(self):
+        js_bad = {
+            "fetch": "fetch('x');\n",
+            "xhr": "var r = new XMLHttpRequest();\n",
+            "websocket": "var s = new WebSocket('x');\n",
+            "eventsource": "var s = new EventSource('x');\n",
+            "beacon": "navigator.sendBeacon('x', 'y');\n",
+            "eval": "eval('1');\n",
+            "new_function": "var f = new Function('return 1');\n",
+            "innerhtml": "node.innerHTML = 'x';\n",
+            "outerhtml": "node.outerHTML = 'x';\n",
+            "insertadjacent": "node.insertAdjacentHTML('beforeend', 'x');\n",
+            "document_write": "document.write('x');\n",
+            "dynamic_import": "import('./x.js');\n",
+            "worker": "var w = new Worker('x.js');\n",
+            "https_url": "var u = 'https://example.org';\n",
+            "http_url": "var u = 'http://example.org';\n",
+        }
+        for name, js in js_bad.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root, js=js)
+                errors = sc.audit_docs(root)
+                self.assertTrue(any(e.startswith("docs/app.js") for e in errors), (name, errors))
+        css_bad = {
+            "import": "@import 'other.css';\n",
+            "import_url": '@import url("other.css");\n',
+            "https_url": "body { background: url(https://example.org/a.png); }\n",
+            "http_url": "body { background: url('http://example.org/a.png'); }\n",
+            "protocol_relative": "body { background: url(//example.org/a.png); }\n",
+        }
+        for name, css in css_bad.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root, css=css)
+                errors = sc.audit_docs(root)
+                self.assertTrue(any(e.startswith("docs/styles.css") for e in errors), (name, errors))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.docs_tree(root, js="var evaluateIntake = 1;\nvar fetchLabel = 'x';\n", css="a { background: url(local.png); }\n")
+            self.assertEqual(sc.audit_docs(root), [])
 
 
 class TestSamples(unittest.TestCase):
