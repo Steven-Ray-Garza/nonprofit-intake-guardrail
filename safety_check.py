@@ -27,7 +27,9 @@ Checks:
      <script> or <style>, no inline on* handlers or style attributes, no external script/link/img references;
      docs/*.js bans network and worker primitives, eval, new Function, innerHTML, outerHTML,
      insertAdjacentHTML, document.write, dynamic import and http(s) URLs; docs/*.css bans @import and
-     external URLs. A source check, not a browser sandbox.
+     external URLs; docs/*.svg must be ASCII with no script or foreignObject element, no on* attribute, no
+     javascript: URI, no non-fragment href, no entity declaration, and no http(s) URL other than the single
+     standard SVG namespace declaration. A source check, not a browser sandbox.
   7. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
      the first 30 lines when longer than 100 lines; JSON files parse.
 """
@@ -344,6 +346,16 @@ DOCS_CSS_BANNED = (
     (re.compile(r"https?://", re.IGNORECASE), "external URL"),
     (re.compile(r"url\(\s*['\"]?\s*//"), "protocol-relative url()"),
 )
+DOCS_SVG_NAMESPACE = re.compile(r'\sxmlns="http://www\.w3\.org/2000/svg"')
+DOCS_SVG_BANNED = (
+    (re.compile(r"<\s*script\b", re.IGNORECASE), "script element"),
+    (re.compile(r"<\s*foreignObject\b", re.IGNORECASE), "foreignObject element"),
+    (re.compile(r"[\s\"']on[a-z]+\s*=", re.IGNORECASE), "inline event handler attribute"),
+    (re.compile(r"javascript\s*:", re.IGNORECASE), "javascript: URI"),
+    (re.compile(r"https?://", re.IGNORECASE), "external URL"),
+    (re.compile(r"href\s*=\s*(?:\"(?!#)|'(?!#)|(?![\"'#]))", re.IGNORECASE), "non-fragment href"),
+    (re.compile(r"<!ENTITY\b", re.IGNORECASE), "entity declaration"),
+)
 _EXTERNAL_REF = re.compile(r"^\s*(?:[a-zA-Z][a-zA-Z0-9+.\-]*:|//)")
 
 
@@ -433,6 +445,18 @@ def audit_docs(root: Path) -> list[str]:
     for path in sorted(docs.glob("*.css")):
         body = path.read_text(encoding="utf-8")
         for pattern, label in DOCS_CSS_BANNED:
+            if pattern.search(body):
+                errors.append("docs/%s: banned %s" % (path.name, label))
+    for path in sorted(docs.glob("*.svg")):
+        try:
+            body = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            errors.append("docs/%s: unreadable" % path.name)
+            continue
+        if not body.isascii():
+            errors.append("docs/%s: non-ASCII characters" % path.name)
+        body = DOCS_SVG_NAMESPACE.sub("", body, count=1)
+        for pattern, label in DOCS_SVG_BANNED:
             if pattern.search(body):
                 errors.append("docs/%s: banned %s" % (path.name, label))
     return errors

@@ -6,81 +6,107 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Glass-Box Intake Guardrail Simulator</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top">
-<h1>Glass-Box Intake Guardrail Simulator</h1>
-<p class="lede">Nothing you type here leaves this page. There is no network access: the Content Security Policy blocks every connection, and the code is a readable JavaScript mirror of the Python guardrail. Synthetic demonstration only. Not for real client records. A passing result is not an eligibility decision, a safety review, or legal compliance.</p>
+<a class="skip" href="#panes">Skip to the simulator</a>
+
+<header class="trust">
+<div class="trust-row">
+<div class="brand">
+<span class="brand-mark" aria-hidden="true"></span>
+<h1>Glass-Box Intake Guardrail</h1>
+<span class="ver">v1.2.1</span>
+</div>
+<ul class="pills" aria-label="Trust summary">
+<li class="pill pill-lock">Zero-Network &middot; CSP Locked</li>
+<li class="pill pill-ci">CI at merge: 421/421 parity &middot; 8/8 mutants (synthetic vectors)</li>
+<li class="pill pill-syn">Synthetic demo only</li>
+</ul>
+<nav class="links" aria-label="Project links">
+<a href="https://github.com/Steven-Ray-Garza/nonprofit-intake-guardrail" rel="noopener noreferrer">Repository</a>
+<a href="https://github.com/Steven-Ray-Garza/nonprofit-intake-guardrail/actions" rel="noopener noreferrer">CI runs</a>
+<a href="#boundaries">Claim boundaries</a>
+</nav>
+</div>
+<p class="lede">Nothing you type here leaves this page: the Content Security Policy blocks every connection, and the code is a readable JavaScript mirror of the Python guardrail. Synthetic demonstration only. Not for real client records. A passing result is not an eligibility decision, a safety review, or legal compliance.</p>
 <noscript><p class="warn">This simulator needs JavaScript. Nothing is sent anywhere either way.</p></noscript>
 </header>
 
-<main class="panes">
+<section class="strip" aria-labelledby="h-strip">
+<h2 id="h-strip" class="strip-title">Synthetic scenarios</h2>
+<div class="presets" id="presets" role="group" aria-label="Synthetic presets"></div>
+<p class="strip-note">Each dot shows that preset's outcome at the current clock and mode. The exit code is printed on every button, so color is never the only signal.</p>
+</section>
+
+<main class="panes" id="panes">
 
 <section class="pane" id="pane-vault" aria-labelledby="h-vault">
-<h2 id="h-vault">1. Local Staff Vault</h2>
+<div class="pane-head"><span class="num" aria-hidden="true">1</span><h2 id="h-vault">Local Staff Vault</h2></div>
 <p class="hint">This pane stands in for your secure CRM. Raw text stays here.</p>
 
-<h3>One-click synthetic presets</h3>
-<div class="presets" id="presets" role="group" aria-label="Synthetic presets"></div>
+<div class="fgrid">
+<div class="fld"><label for="f-case-ref">Case reference</label>
+<input id="f-case-ref" type="text" autocomplete="off" maxlength="128"></div>
 
-<h3>Intake record</h3>
-<div class="form">
-<label for="f-case-ref">Case reference</label>
-<input id="f-case-ref" type="text" autocomplete="off" maxlength="128">
+<div class="fld"><label for="f-client-name">Client name (optional)</label>
+<input id="f-client-name" type="text" autocomplete="off"></div>
 
-<label for="f-client-name">Client name (optional)</label>
-<input id="f-client-name" type="text" autocomplete="off">
-
-<label for="f-program">Program type</label>
+<div class="fld"><label for="f-program">Program type</label>
 <select id="f-program">
 <option value="food_assistance">food_assistance</option>
 <option value="benefits_navigation">benefits_navigation</option>
 <option value="housing_relief">housing_relief</option>
 <option value="veteran_support">veteran_support</option>
-</select>
+</select></div>
 
-<label for="f-state">State or county</label>
-<input id="f-state" type="text" autocomplete="off">
+<div class="fld"><label for="f-state">State or county</label>
+<input id="f-state" type="text" autocomplete="off"></div>
 
-<label for="f-household">Household size</label>
-<input id="f-household" type="number" min="1" max="99" step="1">
+<div class="fld"><label for="f-household">Household size</label>
+<input id="f-household" type="number" min="1" max="99" step="1"></div>
 
-<label for="f-sensitivity">Sensitivity</label>
+<div class="fld"><label for="f-sensitivity">Sensitivity</label>
 <select id="f-sensitivity">
 <option value="STANDARD">STANDARD</option>
 <option value="RESTRICTED">RESTRICTED</option>
-</select>
+</select></div>
 
-<label for="f-notes">Intake notes (free text, never leaves this pane)</label>
-<textarea id="f-notes" rows="5"></textarea>
+<div class="fld wide"><label for="f-notes">Intake notes (free text, never leaves this pane)</label>
+<textarea id="f-notes" rows="4"></textarea></div>
 
-<label for="f-docs">Documents provided (comma separated)</label>
-<input id="f-docs" type="text" autocomplete="off">
+<div class="fld"><label for="f-docs">Documents provided (comma separated)</label>
+<input id="f-docs" type="text" autocomplete="off"></div>
 
-<label for="f-benefit">Estimated monthly benefit USD (optional)</label>
-<input id="f-benefit" type="text" autocomplete="off" inputmode="decimal">
+<div class="fld"><label for="f-benefit">Estimated monthly benefit USD (optional)</label>
+<input id="f-benefit" type="text" autocomplete="off" inputmode="decimal"></div>
 
-<label for="f-backlog">Queue backlog days: <output id="f-backlog-out" for="f-backlog">0.0</output></label>
-<input id="f-backlog" type="range" min="0" max="14" step="0.1" value="0">
+<div class="fld wide"><label for="f-backlog">Queue backlog days: <output id="f-backlog-out" for="f-backlog">0.0</output></label>
+<input id="f-backlog" type="range" min="0" max="14" step="0.1" value="0"></div>
 
-<label class="check" for="f-screened"><input id="f-screened" type="checkbox"> human_safety_screened (an unverified attestation that a trained person read the note)</label>
+<div class="fld wide"><label class="check" for="f-screened"><input id="f-screened" type="checkbox"> human_safety_screened (an unverified attestation that a trained person read the note)</label></div>
+</div>
 
-<label for="f-mode">Mode</label>
+<details class="drawer">
+<summary>Mode, clock and salt</summary>
+<div class="fgrid">
+<div class="fld"><label for="f-mode">Mode</label>
 <select id="f-mode">
 <option value="MODE_COMMIT">MODE_COMMIT</option>
 <option value="MODE_EXPLORATORY">MODE_EXPLORATORY</option>
-</select>
+</select></div>
 
-<label for="f-now">Clock (UTC, ISO 8601)</label>
+<div class="fld"><label for="f-salt">Anonymous-id salt (optional, mirrors INTAKE_ANON_SALT)</label>
+<input id="f-salt" type="text" autocomplete="off" spellcheck="false"></div>
+
+<div class="fld wide"><label for="f-now">Clock (UTC, ISO 8601)</label>
 <div class="row">
 <input id="f-now" type="text" autocomplete="off" spellcheck="false">
 <button type="button" id="b-pin" class="small">Use sample time</button>
+</div></div>
 </div>
-
-<label for="f-salt">Anonymous-id salt (optional, mirrors INTAKE_ANON_SALT)</label>
-<input id="f-salt" type="text" autocomplete="off" spellcheck="false">
-</div>
+</details>
 
 <h3>CSV export</h3>
 <div class="drop" id="drop" tabindex="0" role="button" aria-label="Drop a CSV file here or press Enter to choose one">
@@ -93,10 +119,16 @@
 </section>
 
 <section class="pane" id="pane-wall" aria-labelledby="h-wall">
-<h2 id="h-wall">2. Cryptographic and Fail-Closed Interlock</h2>
-<p class="hint">The gate decides what may leave. The hash below is what replaces the case reference.</p>
+<div class="pane-head"><span class="num" aria-hidden="true">2</span><h2 id="h-wall">Fail-Closed Interlock</h2></div>
+<p class="hint">The gate decides what may leave. The firewall matrix shows what happens to each field.</p>
 
 <div id="badge" class="badge zone-none" role="status" aria-live="polite">WAITING</div>
+
+<h3>Gate pipeline</h3>
+<ol id="pipeline" class="pipe" aria-label="Gate pipeline in precedence order"></ol>
+<p id="pipe-sum" class="hint" role="status" aria-live="polite"></p>
+<p class="hint">Hashing note: <span class="mono">case_ref</span> is always hashed and never echoed in any result that carries an id. The hash is computed live below, even when the payload is blocked.</p>
+
 <dl class="facts">
 <dt>Exit code</dt><dd id="o-exit">-</dd>
 <dt>Status</dt><dd id="o-status">-</dd>
@@ -105,33 +137,49 @@
 <dt>Redacted categories</dt><dd id="o-cats">-</dd>
 </dl>
 
-<h3>Live SHA-256 of the case reference</h3>
+<h3>Privacy firewall matrix</h3>
+<div class="tablewrap">
+<table class="matrix" id="matrix">
+<caption class="sr">What happens to each Pane 1 field on its way to the cloud payload</caption>
+<thead><tr><th scope="col">Pane 1 field</th><th scope="col">Payload key</th><th scope="col">Disposition</th></tr></thead>
+<tbody id="matrix-body"></tbody>
+</table>
+</div>
+<p id="matrix-note" class="hint"></p>
+
+<details class="drawer">
+<summary>SHA-256 of the case reference</summary>
 <dl class="facts">
-<dt>Input</dt><dd id="o-hash-in" class="mono">-</dd>
+<dt>Input</dt><dd id="o-hash-in" class="mono wrap">-</dd>
 <dt>SHA-256</dt><dd id="o-hash" class="mono wrap">-</dd>
-<dt>Anonymous id</dt><dd id="o-anon" class="mono">-</dd>
+<dt>Anonymous id</dt><dd id="o-anon" class="mono wrap">-</dd>
 <dt>Matches gate output</dt><dd id="o-anon-ok">-</dd>
 </dl>
-
-<button type="button" id="b-copy" class="primary" disabled>Copy Safe Payload for Claude</button>
-<p id="o-copy-msg" class="hint" aria-live="polite"></p>
+</details>
 
 <div id="digest" class="csv" aria-live="polite"></div>
 </section>
 
 <section class="pane" id="pane-cloud" aria-labelledby="h-cloud">
-<h2 id="h-cloud">3. Cloud Payload and Egress Verifier</h2>
+<div class="pane-head"><span class="num" aria-hidden="true">3</span><h2 id="h-cloud">Cloud Payload and Egress Verifier</h2></div>
 <p class="hint">Only this structured block may be pasted to the AI assistant. Free text is never included.</p>
 
-<h3>safe_for_claude_payload</h3>
+<div class="term">
+<div class="term-bar">
+<span class="term-title mono">safe_for_claude_payload</span>
+<span class="term-bytes mono" id="o-bytes"></span>
+<button type="button" id="b-copy" class="primary" disabled>Copy Safe Payload for Claude</button>
+</div>
 <pre id="o-payload" class="payload" tabindex="0">(nothing yet)</pre>
+</div>
+<p id="o-copy-msg" class="hint" role="status" aria-live="polite"></p>
 
 <h3>Egress verifier sandbox</h3>
 <p class="hint">Paste or load an AI draft. The verifier checks it against the payload before anyone sends it.</p>
-<label for="v-draft">Draft message</label>
-<textarea id="v-draft" rows="5"></textarea>
-<label for="v-brief">Staff brief (optional)</label>
-<textarea id="v-brief" rows="2"></textarea>
+<div class="fld"><label for="v-draft">Draft message</label>
+<textarea id="v-draft" rows="4"></textarea></div>
+<div class="fld"><label for="v-brief">Staff brief (optional)</label>
+<textarea id="v-brief" rows="2"></textarea></div>
 <div class="row">
 <button type="button" id="b-hall" class="small">Load Hallucinated Draft</button>
 <button type="button" id="b-good" class="small">Load Compliant Draft</button>
@@ -144,13 +192,15 @@
 
 </main>
 
-<footer class="foot">
+<footer class="foot" id="boundaries">
 <h2>Claim boundaries</h2>
 <ul>
 <li>Synthetic demonstration only. Do not enter real client information.</li>
 <li>This page mirrors the Python guardrail. It does not replace running the local script and grants no approval.</li>
 <li>Pattern detection is a secondary signal, not de-identification. human_safety_screened and field_provenance are declarations nothing can verify.</li>
 <li>The egress verifier is a deterministic pattern check. A pass does not mean a draft is good or safe to send.</li>
+<li>The pipeline and the firewall matrix explain the mirrored logic for synthetic records. They are not an audit of any real system.</li>
+<li>The CI summary in the top bar is static text written at merge time. This page does not compute or verify it.</li>
 <li>Passing tests are not evidence of real-client safety, legal compliance, or effectiveness.</li>
 </ul>
 </footer>

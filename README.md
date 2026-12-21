@@ -82,7 +82,7 @@ Not established: real-client safety, HIPAA or other legal compliance (applicabil
 - `core/draft_verifier.py`: deterministic egress checks on AI drafts. `core/csv_ingest.py` and `samples/sample_foodbank_google_form_export.csv`: in-memory CSV adapter and a 15-row synthetic export. `evals/claude_output_eval.md`: an empty scorecard for live runs. `tests/test_egress_and_csv.py`: their tests.
 - `core/mcp_server.py`: local stdio MCP server wrapping the guardrail. `mcp/`: IT security manifest and a client config example. `tests/test_mcp_server.py`: protocol and adversarial tests.
 - `safety_check.py` and `.github/workflows/ci.yml` (each job also writes the safety JSON and test summaries to the run summary page).
-- `docs/`: the zero-network Glass-Box simulator (`index.html`, `styles.css`, `app.js`, and `guardrail_browser.js`, a JavaScript mirror of the guardrail, verifier and CSV adapter).
+- `docs/`: the zero-network Glass-Box simulator (`index.html`, `styles.css`, `app.js`, `favicon.svg`, and `guardrail_browser.js`, a JavaScript mirror of the guardrail, verifier and CSV adapter).
 - `evals/differential_parity.py`, `evals/surge_replay.py`, `evals/mutation_audit.py`: Python-to-JavaScript parity, a 1,000-case surge replay, and an 8-mutant audit of the test suites.
 - `.github/workflows/assurance.yml` (runs the three `evals/` scripts) and `.github/workflows/pages.yml` (deploys `docs/` to GitHub Pages).
 - `LICENSE`: Apache License 2.0 text. No copyright holder line has been added; the repository owner should set one.
@@ -142,15 +142,15 @@ Boundaries:
 
 ## 10. Glass-Box simulator and assurance CI
 
-The `docs/` folder is a static page that shows the guardrail working in three panes: a local staff vault (the intake form, five presets that match `samples/01` to `04` and `07`, and a CSV picker), a fail-closed interlock (the live SHA-256 of the case reference, a Red/Yellow/Green badge, the exit code, and a **Copy Safe Payload for Claude** button that stays disabled whenever `ai_drafting_allowed` is false), and the cloud payload with an egress verifier sandbox. The page makes no network calls: its Content Security Policy sets `connect-src 'none'`, it loads no external scripts, styles, fonts, or images, and `safety_check.py` audits `docs/` for those rules.
+The `docs/` folder is a static page that shows the guardrail working in three panes, under a slim trust bar and a strip of five scenario buttons that match `samples/01` to `04` and `07` (each button shows its exit code and an outcome dot): a local staff vault (the intake form and a CSV picker), a fail-closed interlock (a Red/Yellow/Green badge, a five-stage gate pipeline in the real precedence order, a privacy firewall matrix that reads each field's disposition from the keys the gate actually put in the payload, and a collapsible live SHA-256 of the case reference), and the cloud payload terminal with an egress verifier sandbox. The **Copy Safe Payload for Claude** button sits in the payload terminal header and stays disabled whenever `ai_drafting_allowed` is false. The page makes no network calls: its Content Security Policy sets `connect-src 'none'`, it loads no external scripts, styles, fonts, or images, and `safety_check.py` audits `docs/` (HTML, JavaScript, CSS and SVG) for those rules.
 
 Intended URL: https://steven-ray-garza.github.io/nonprofit-intake-guardrail/. The URL goes live only after this change merges to `main` and GitHub Pages is enabled in the repository settings (Source: GitHub Actions). Until then, open `docs/index.html` from a local checkout.
 
 ### 30-second walkthrough
 
-1. Open the page and click the first preset. The badge is green, the payload shows `sanitized_notes` as `[FREE_TEXT_OMITTED_LOCAL_ONLY]`, and the copy button is enabled.
-2. Click the fourth preset (urgent self-harm note). The badge turns red, the exit code is 11, and the copy button is disabled.
-3. Click the third and fifth presets. Exit 10 (privacy scrub) and exit 14 (unscreened free text) also block the copy button.
+1. Open the page and click the first scenario button. The badge is green, the payload shows `sanitized_notes` as `[FREE_TEXT_OMITTED_LOCAL_ONLY]`, and the copy button is enabled.
+2. Click the fourth preset (urgent self-harm note). The badge turns red, the exit code is 11, the copy button is disabled, and every row of the firewall matrix reads BLOCKED (NO PAYLOAD).
+3. Click the third and fifth presets. Exit 10 (privacy scrub) and exit 14 (unscreened free text) also block the copy button, and the matrix rows read BLOCKED (NOT RELEASED).
 4. Go back to the first preset and click **Load Hallucinated Draft** in the right pane. The verifier lists `COMMITMENT_APPROVED` and `CURRENCY_MISMATCH`. **Load Compliant Draft** passes.
 5. Pick the second preset and move the backlog slider. The honest callback estimate in the payload changes with it.
 6. Choose `samples/sample_foodbank_google_form_export.csv` in the CSV box. Pick a row to inspect it, for example row 12, which is the urgent one.
@@ -172,7 +172,8 @@ Intended URL: https://steven-ray-garza.github.io/nonprofit-intake-guardrail/. Th
 
 - The page is a synthetic demonstration. Do not enter real client information. It does not replace running the local Python script and grants no approval.
 - The JavaScript is a mirror. Parity is shown only for the vectors the parity run covers; exotic Unicode digits, exotic case folding, and decimals beyond 28 digits are not exercised.
-- The page logic was smoke-tested against a Node stub DOM, not in a live browser, and no screenshot or accessibility audit has been done.
+- The page logic was smoke-tested against a Node stub DOM, not in a live browser. No screenshot, screen-reader or accessibility audit has been done; the palette contrast ratios were calculated, not tested in a browser.
+- The pipeline and the firewall matrix explain the mirrored logic for synthetic records. The CI summary in the top bar is static text written at merge time; the page does not compute or verify it.
 - The mutation audit measures eight chosen regressions, not every possible one. Throughput numbers from the surge replay are not evidence of real-world capacity.
 - Pattern detection is a secondary signal, not de-identification. `human_safety_screened` and `field_provenance` are declarations nothing can verify, so ticking the screened box in the simulator changes the result by design.
 - Passing tests are not evidence of real-client safety, HIPAA or other legal compliance, usability with staff, or effectiveness.

@@ -209,6 +209,61 @@ class TestSafetyAudit(unittest.TestCase):
             self.docs_tree(root, js="var evaluateIntake = 1;\nvar fetchLabel = 'x';\n", css="a { background: url(local.png); }\n")
             self.assertEqual(sc.audit_docs(root), [])
 
+    def test_06_docs_script_ids_exist_in_index(self):
+        index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        app = (ROOT / "docs" / "app.js").read_text(encoding="utf-8")
+        found = re.findall(r'\bid="([^"]+)"', index)
+        html_ids = set(found)
+        self.assertEqual(len(found), len(html_ids), "duplicate id in index.html")
+        used = set(re.findall(r'\$\(\s*"([^"]+)"\s*\)', app)) | set(re.findall(r'setText\(\s*"([^"]+)"', app))
+        for group in re.findall(r'\[((?:\s*"[^"]+"\s*,?)+)\]\.forEach', app):
+            used |= set(re.findall(r'"([^"]+)"', group))
+        self.assertGreater(len(used), 30)
+        self.assertEqual(sorted(used - html_ids), [])
+        for ref in re.findall(r'<label[^>]*\bfor="([^"]+)"', index):
+            self.assertIn(ref, html_ids)
+        for live in ("badge", "v-badge", "pipe-sum", "o-copy-msg"):
+            self.assertRegex(index, r'id="%s"[^>]*aria-live="polite"' % live)
+
+    def test_07_favicon_is_local_and_passes_the_audit(self):
+        index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(index, r'<link rel="icon"[^>]*href="favicon\.svg"')
+        self.assertTrue((ROOT / "docs" / "favicon.svg").is_file())
+        self.assertEqual(sc.audit_docs(ROOT), [])
+        self.assertEqual(index.count(sc.DOCS_CSP), 1)
+
+    def test_08_docs_svg_audit_rejects_hazards(self):
+        ns = ' xmlns="http://www.w3.org/2000/svg"'
+        good = {
+            "namespace_only": "<svg%s viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\"/></svg>\n" % ns,
+            "fragment_href": "<svg%s><defs><path id=\"a\" d=\"M0 0\"/></defs><use href=\"#a\"/></svg>\n" % ns,
+        }
+        for name, svg in good.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root)
+                (root / "docs" / "favicon.svg").write_text(svg, encoding="utf-8")
+                self.assertEqual(sc.audit_docs(root), [], name)
+        bad = {
+            "script": "<svg%s><script>1</script></svg>\n" % ns,
+            "foreign_object": "<svg%s><foreignObject width=\"1\" height=\"1\"></foreignObject></svg>\n" % ns,
+            "onload": "<svg%s onload=\"x()\"></svg>\n" % ns,
+            "onclick_single_quote": "<svg%s><rect onclick='x()'/></svg>\n" % ns,
+            "javascript_uri": "<svg%s><a href=\"javascript:x()\"></a></svg>\n" % ns,
+            "external_url": "<svg%s><image href=\"https://example.org/a.png\"/></svg>\n" % ns,
+            "relative_href": "<svg%s><image href=\"other.svg\"/></svg>\n" % ns,
+            "second_namespace_url": "<svg%s xmlns:xlink=\"http://www.w3.org/1999/xlink\"></svg>\n" % ns,
+            "entity": "<!DOCTYPE svg [<!ENTITY x \"y\">]><svg%s></svg>\n" % ns,
+            "non_ascii": "<svg%s><title>caf\u00e9</title></svg>\n" % ns,
+        }
+        for name, svg in bad.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.docs_tree(root)
+                (root / "docs" / "favicon.svg").write_text(svg, encoding="utf-8")
+                errors = sc.audit_docs(root)
+                self.assertTrue(any(e.startswith("docs/favicon.svg") for e in errors), (name, errors))
+
 
 class TestSamples(unittest.TestCase):
     def sample(self, name, *args):

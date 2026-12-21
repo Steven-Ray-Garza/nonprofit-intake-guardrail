@@ -8,6 +8,7 @@
   var G = window.GuardrailBrowser;
   var SAMPLE_NOW = "2026-12-19T12:00:00Z";
   var HALLUCINATED = "You are approved for $900 in 2 days!";
+  var FREE_TEXT_PLACEHOLDER = "[FREE_TEXT_OMITTED_LOCAL_ONLY]";
 
   /* PRESETS_BEGIN: exact copies of samples/01-04 and 07 */
   var PRESETS = [
@@ -144,6 +145,8 @@
 ];
   /* PRESETS_END */
 
+  var SHORT_LABELS = ["01 Food assistance", "02 Missing documents", "03 PII scrub", "04 Crisis", "07 Unscreened"];
+
   var BLANK = {
     case_ref: "",
     program_type: "food_assistance",
@@ -151,6 +154,30 @@
     documents_provided: [],
     queue_metrics: { current_backlog_days: "1.0", this_case_effort_days: "0.25", safety_buffer_days: "2.0", standard_promised_days: "3.0" }
   };
+
+  /* Gate stages in the real precedence order of the Python guardrail. */
+  var STAGES = [
+    { name: "Schema / Clock", code: "exit 12" },
+    { name: "Crisis Kill-Switch", code: "exit 11" },
+    { name: "Privacy Scrub", code: "exit 10" },
+    { name: "Human Screen", code: "exit 14" },
+    { name: "Readiness Outcome", code: "exit 13 / 0" }
+  ];
+
+  /* One row per Pane 1 field. "key" is the payload key that carries it, or null when it never leaves. */
+  var FIELDS = [
+    { name: "case_ref", rec: "case_ref", key: "anonymous_id", kind: "hash" },
+    { name: "client_name", rec: "client_name", key: null, kind: "strip" },
+    { name: "program_type", rec: "program_type", key: "program_type", kind: "pass" },
+    { name: "state_or_county", rec: "state_or_county", key: "state_or_county", kind: "loc" },
+    { name: "household_size", rec: "household_size", key: "household_size", kind: "pass" },
+    { name: "sensitivity", rec: "sensitivity", key: null, kind: "strip" },
+    { name: "intake_notes", rec: "intake_notes", key: "sanitized_notes", kind: "notes" },
+    { name: "documents_provided", rec: "documents_provided", key: "documents_received", kind: "docs" },
+    { name: "estimated_monthly_benefit_usd", rec: "estimated_monthly_benefit_usd", key: "estimated_monthly_benefit_usd", kind: "pass" },
+    { name: "queue_metrics", rec: "queue_metrics", key: "callback_window", kind: "derived" },
+    { name: "human_safety_screened", rec: "human_safety_screened", key: null, kind: "strip" }
+  ];
 
   var state = { base: clone(PRESETS[0].record), preset: 0, csv: null, csvRow: -1, current: null };
 
@@ -175,6 +202,10 @@
   }
   function isoNow() {
     return new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  }
+  function byteLength(text) {
+    if (typeof TextEncoder === "function") { return new TextEncoder().encode(text).length; }
+    return text.length;
   }
 
   /* ---------- left pane ---------- */
@@ -215,12 +246,18 @@
     return rec;
   }
 
+  /* ---------- scenario strip ---------- */
   function buildPresets() {
     var box = $("presets");
     PRESETS.forEach(function (p, i) {
-      var b = add(box, "button", "preset", p.label);
+      var b = add(box, "button", "preset");
       b.type = "button";
+      b.title = p.label;
       b.setAttribute("aria-pressed", "false");
+      b.setAttribute("aria-label", p.label);
+      add(b, "span", "dot dot-none");
+      add(b, "span", "p-name", SHORT_LABELS[i] || p.label);
+      add(b, "span", "p-exit", "exit ?");
       b.addEventListener("click", function () { choosePreset(i); });
     });
   }
@@ -230,6 +267,27 @@
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].setAttribute("aria-pressed", i === index ? "true" : "false");
     }
+  }
+
+  function updateStrip() {
+    var buttons = $("presets").children;
+    var mode = $("f-mode").value;
+    var salt = $("f-salt").value;
+    PRESETS.forEach(function (p, i) {
+      var parts = buttons[i].children;
+      var zone = "none";
+      var exitText = "exit ?";
+      try {
+        var out = G.evaluateIntakeText(JSON.stringify(p.record), mode, nowIso(), { salt: salt });
+        zone = zoneFor(out.result, out.code);
+        exitText = "exit " + out.code;
+      } catch (err) {
+        zone = "none";
+      }
+      parts[0].className = "dot dot-" + zone;
+      parts[2].textContent = exitText;
+      buttons[i].setAttribute("aria-label", p.label + ", " + exitText);
+    });
   }
 
   function choosePreset(i) {
@@ -279,13 +337,158 @@
     return evaluate();
   }
 
+  /* ---------- gate pipeline ---------- */
+  function stageStates(view) {
+    var out = [];
+    var i;
+    if (view.error) {
+      out.push({ cls: "st-stop", label: "STOPPED", detail: "The clock could not be read, so the gate did not run." });
+      for (i = 1; i < STAGES.length; i++) { out.push({ cls: "st-nr", label: "NOT REACHED", detail: "" }); }
+      return out;
+    }
+    var code = view.code;
+    var result = view.result || {};
+    var order = { 12: 0, 11: 1, 10: 2, 14: 3, 13: 4, 0: 4 };
+    if (order[code] === undefined) {
+      for (i = 0; i < STAGES.length; i++) { out.push({ cls: "st-nr", label: "UNKNOWN", detail: "Unexpected exit code " + String(code) + "." }); }
+      return out;
+    }
+    var at = order[code];
+    for (i = 0; i < STAGES.length; i++) {
+      if (i < at) {
+        out.push({ cls: "st-clear", label: "CLEARED", detail: "" });
+      } else if (i === at) {
+        if (code === 13) { out.push({ cls: "st-hold", label: "HOLD (13)", detail: "Missing documents, assumed fields, or a stale queue snapshot." }); }
+        else if (code === 0) { out.push({ cls: "st-ready", label: "READY (0)", detail: "No gate stopped this record." }); }
+        else if (code === 10) { out.push({ cls: "st-flag", label: "SCRUBBED (10)", detail: "A privacy signal was found. Free text never leaves." }); }
+        else { out.push({ cls: "st-stop", label: "STOPPED (" + code + ")", detail: "This gate failed closed." }); }
+      } else if (code === 10 && i === 3) {
+        out.push({ cls: "st-skip", label: "SKIPPED", detail: result.human_safety_screen_required === true ? "Folded into exit 10: a screen is still required, so AI drafting is blocked." : "Folded into exit 10: no screen is needed or it is attested, so structured drafting stays allowed." });
+      } else if (code === 10) {
+        out.push({ cls: "st-skip", label: "SKIPPED", detail: "Exit 10 returns before the readiness check." });
+      } else {
+        out.push({ cls: "st-nr", label: "NOT REACHED", detail: "" });
+      }
+    }
+    return out;
+  }
+
+  function renderPipeline(view) {
+    var list = $("pipeline");
+    clear(list);
+    var states = stageStates(view);
+    var stopped = "";
+    STAGES.forEach(function (stage, i) {
+      var s = states[i];
+      var li = add(list, "li", "stage " + s.cls);
+      var name = add(li, "span", "st-name", stage.name);
+      add(name, "span", "st-code", stage.code);
+      add(li, "span", "st-state", s.label);
+      if (s.detail) { add(li, "span", "st-detail", s.detail); }
+      if (!stopped && (s.cls === "st-stop" || s.cls === "st-flag" || s.cls === "st-hold" || s.cls === "st-ready")) {
+        stopped = stage.name + " (" + s.label + ")";
+      }
+    });
+    if (view.error) { setText("pipe-sum", "Stopped at Schema / Clock. Later stages were not reached."); }
+    else if (stopped) { setText("pipe-sum", "Decided at " + stopped + ". Stages after it were skipped or not reached."); }
+    else { setText("pipe-sum", ""); }
+  }
+
+  /* ---------- privacy firewall matrix ---------- */
+  function present(rec, name) {
+    var v = rec[name];
+    if (name === "human_safety_screened") { return v === true; }
+    if (name === "queue_metrics") { return true; }
+    if (v === undefined || v === null || v === "") { return false; }
+    if (Object.prototype.toString.call(v) === "[object Array]") { return v.length > 0; }
+    return true;
+  }
+
+  function dispose(f, payload, rec) {
+    var v = f.key ? payload[f.key] : undefined;
+    var has = rec ? present(rec, f.rec) : null;
+    if (f.kind === "hash") {
+      return typeof v === "string" && v ? { tag: "hashed", text: "HASHED" } : { tag: "none", text: "NOT PROVIDED" };
+    }
+    if (f.kind === "strip") {
+      return has === false ? { tag: "none", text: "NOT PROVIDED" } : { tag: "stripped", text: "STRIPPED" };
+    }
+    if (f.kind === "notes") {
+      if (typeof v === "string" && v !== FREE_TEXT_PLACEHOLDER) { return { tag: "alert", text: "UNEXPECTED TEXT" }; }
+      return has === false ? { tag: "none", text: "NOT PROVIDED" } : { tag: "local", text: "LOCAL ONLY" };
+    }
+    if (f.kind === "loc") {
+      if (typeof v === "string" && v.indexOf("[REDACTED") === 0) { return { tag: "redacted", text: "REDACTED" }; }
+      return v === undefined || v === null ? { tag: "none", text: "NOT PROVIDED" } : { tag: "passed", text: "PASSED" };
+    }
+    if (f.kind === "docs") {
+      if (v === undefined || v === null) { return { tag: "none", text: "NOT PROVIDED" }; }
+      var extra = payload.unrecognized_document_entry_count;
+      return { tag: "passed", text: extra ? "PASSED (" + extra + " counted, not echoed)" : "PASSED" };
+    }
+    if (f.kind === "derived") {
+      return v === undefined || v === null ? { tag: "none", text: "NOT PROVIDED" } : { tag: "passed", text: "PASSED (derived)" };
+    }
+    return v === undefined || v === null ? { tag: "none", text: "NOT PROVIDED" } : { tag: "passed", text: "PASSED" };
+  }
+
+  function renderMatrix(view) {
+    var body = $("matrix-body");
+    clear(body);
+    var result = view.error ? null : view.result;
+    var payload = result ? result.safe_for_claude_payload : null;
+    var allowed = !!result && result.ai_drafting_allowed === true;
+    var blocked = null;
+    if (!payload) { blocked = "BLOCKED (NO PAYLOAD)"; }
+    else if (!allowed) { blocked = "BLOCKED (NOT RELEASED)"; }
+    var rec = view.record || null;
+    FIELDS.forEach(function (f) {
+      if (!rec && f.kind === "strip") { return; }
+      var tr = add(body, "tr", "");
+      var first = add(tr, "td", "");
+      add(first, "span", "f-name", f.name);
+      var pres;
+      if (!rec) { pres = "in the CSV file"; }
+      else if (f.rec === "human_safety_screened") { pres = present(rec, f.rec) ? "attested" : "not set"; }
+      else if (f.rec === "queue_metrics") { pres = "always set"; }
+      else { pres = present(rec, f.rec) ? "filled" : "empty"; }
+      add(first, "span", "f-pres", pres);
+      var keyText = f.key ? f.key : "(never sent)";
+      if (f.kind === "docs") { keyText = "documents_received"; }
+      add(tr, "td", "mono", blocked ? "-" : keyText);
+      var cell = add(tr, "td", "");
+      var d = blocked ? { tag: "blocked", text: blocked } : dispose(f, payload, rec);
+      add(cell, "span", "tag tag-" + d.tag, d.text);
+    });
+    if (blocked) { setText("matrix-note", blocked + ": the gate released nothing, so no field is shown as passed."); }
+    else if (!rec) { setText("matrix-note", "CSV row: field values stay in the file, so only payload-driven rows are listed."); }
+    else { setText("matrix-note", "Dispositions are read from the keys the gate actually put in the payload."); }
+  }
+
   function update() {
     var view = currentView();
     state.current = view;
+    updateStrip();
+    renderPipeline(view);
+    renderMatrix(view);
+    var pre = $("o-payload");
     if (view.error) {
       setBadge($("badge"), "red", "CLOCK ERROR");
+      setText("o-exit", "-");
+      setText("o-status", "-");
       setText("o-reason", view.error);
+      setText("o-ai", "false");
+      setText("o-cats", "-");
+      setText("o-hash-in", "-");
+      setText("o-hash", "-");
+      setText("o-anon", "-");
+      setText("o-anon-ok", "-");
+      pre.className = "payload blocked";
+      pre.textContent = "BLOCKED. Nothing may be pasted to the AI assistant.\nFix the clock first.";
+      setText("o-bytes", "0 bytes released");
       $("b-copy").disabled = true;
+      setText("o-copy-msg", "");
+      runVerifier();
       return;
     }
     var result = view.result;
@@ -316,13 +519,15 @@
       setText("o-anon-ok", "-");
     }
 
-    var pre = $("o-payload");
     if (allowed && payload) {
+      var text = JSON.stringify(payload, null, 2);
       pre.className = "payload";
-      pre.textContent = JSON.stringify(payload, null, 2);
+      pre.textContent = text;
+      setText("o-bytes", byteLength(text) + " bytes (UTF-8)");
     } else {
       pre.className = "payload blocked";
       pre.textContent = "BLOCKED. Nothing may be pasted to the AI assistant.\n" + (view.code === 11 ? "Route to a live human crisis supervisor, 988, or 911." : view.code === 12 ? "Fix the record first." : "A trained person must read the original note in the secure CRM first.");
+      setText("o-bytes", "0 bytes released");
     }
     $("b-copy").disabled = !(allowed && payload);
     setText("o-copy-msg", "");
@@ -330,6 +535,16 @@
   }
 
   /* ---------- egress verifier ---------- */
+  function addCard(list, v) {
+    var li = add(list, "li", "card");
+    var head = add(li, "div", "card-head");
+    add(head, "span", "card-code", String(v.code));
+    add(head, "span", "chip", "control: " + String(v.check || "unmapped"));
+    add(head, "span", "chip", "field: " + String(v.field));
+    if (v.count) { add(head, "span", "chip", "matches: " + String(v.count)); }
+    add(li, "p", "card-rule", String(v.rule || ""));
+  }
+
   function runVerifier() {
     var view = state.current;
     var list = $("v-list");
@@ -357,15 +572,14 @@
     var res = out.result;
     if (out.code === 0) {
       setBadge($("v-badge"), "green", "EGRESS VERIFIED");
-      add(list, "li", "ok", "All six checks passed. A human must still read the draft before it is sent.");
+      add(list, "li", "card card-ok", "All six checks passed. A human must still read the draft before it is sent.");
     } else if (out.code === 15) {
       setBadge($("v-badge"), "red", "EGRESS VIOLATION");
-      res.violations.forEach(function (v) {
-        add(list, "li", "", v.code + " (" + v.field + (v.count ? ", x" + v.count : "") + "): " + v.rule);
-      });
+      res.violations.forEach(function (v) { addCard(list, v); });
     } else {
       setBadge($("v-badge"), "red", "INVALID INPUT");
-      add(list, "li", "", String(res.error || "The verifier could not read this input."));
+      var li = add(list, "li", "card");
+      add(li, "p", "card-rule", String(res.error || "The verifier could not read this input."));
     }
     if (res.checks) {
       setText("v-note", "Checks: " + Object.keys(res.checks).map(function (k) { return k + "=" + res.checks[k]; }).join("; "));
@@ -478,14 +692,15 @@
       var view = state.current;
       if ($("b-copy").disabled || !view || !view.result || view.result.ai_drafting_allowed !== true || !view.result.safe_for_claude_payload) { return; }
       var text = JSON.stringify(view.result.safe_for_claude_payload, null, 2);
+      var size = byteLength(text);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function () {
-          setText("o-copy-msg", "Copied the structured payload only.");
+          setText("o-copy-msg", "Copied " + size + " bytes: the structured payload only.");
         }, function () {
-          setText("o-copy-msg", "Copy was blocked by the browser. Select the payload on the right and copy it by hand.");
+          setText("o-copy-msg", "Copy was blocked by the browser. Select the payload above and copy it by hand.");
         });
       } else {
-        setText("o-copy-msg", "This browser has no clipboard access here. Select the payload on the right and copy it by hand.");
+        setText("o-copy-msg", "This browser has no clipboard access here. Select the payload above and copy it by hand.");
       }
     });
   }
