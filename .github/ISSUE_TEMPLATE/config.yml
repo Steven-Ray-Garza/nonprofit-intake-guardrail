@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Steven-Ray-Garza/nonprofit-intake-guardrail/security/policy
+    about: Use private vulnerability reporting, not a public issue.

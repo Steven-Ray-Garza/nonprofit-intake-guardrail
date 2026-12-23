@@ -316,6 +316,39 @@ class TestSafetyAudit(unittest.TestCase):
         self.assertIsNotNone(meta)
         self.assertTrue(meta.group(1).isascii() and 40 <= len(meta.group(1)) <= 160)
 
+    def test_12_markdown_links_resolve(self):
+        def slug(heading):
+            text = re.sub(r"[`*_]", "", heading.strip().lower())
+            text = re.sub(r"[^a-z0-9 \\-]", "", text)
+            return text.replace(" ", "-")
+
+        def anchors(path):
+            found, fenced = set(), False
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("```"):
+                    fenced = not fenced
+                elif not fenced and re.match(r"#{1,6} ", line):
+                    found.add(slug(line.lstrip("#")))
+            return found
+
+        checked = 0
+        for path in sc.repo_files(ROOT):
+            if path.suffix != ".md":
+                continue
+            text = path.read_text(encoding="utf-8")
+            text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+            for target in re.findall(r"\]\(([^)\s]+)\)", text):
+                if re.match(r"[a-z]+:", target):
+                    continue
+                name, _, fragment = target.partition("#")
+                dest = (path.parent / name) if name else path
+                where = (path.relative_to(ROOT).as_posix(), target)
+                self.assertTrue(dest.exists(), where)
+                if fragment and dest.suffix == ".md":
+                    self.assertIn(fragment, anchors(dest), where)
+                checked += 1
+        self.assertGreater(checked, 15)
+
 
 class TestSamples(unittest.TestCase):
     def sample(self, name, *args):
