@@ -32,6 +32,10 @@ Checks:
      standard SVG namespace declaration. A source check, not a browser sandbox.
   7. All text files: UTF-8 without BOM, LF endings, ASCII only; Markdown: a Table of Contents in
      the first 30 lines when longer than 100 lines; JSON files parse.
+  8. docs/styles.css: every container that hydration fills keeps a reserved min-height in its base rule,
+     and no media-query override of that min-height comes before the base rule (it would never apply).
+  9. .github/workflows/*.yml: no backslash before an expression opener, and every needs.JOB.outputs.KEY
+     reference names a job and a key that job declares. A line-based check, not a YAML parser.
 """
 
 from __future__ import annotations
@@ -462,6 +466,115 @@ def audit_docs(root: Path) -> list[str]:
     return errors
 
 
+RESERVED_HEIGHT_SELECTORS = (".presets", ".pipe", "#pipe-sum", ".tablewrap", ".payload", ".term-bytes", "#o-reason")
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+
+
+def _css_rules(text: str) -> list[dict]:
+    """Flatten a stylesheet into rules in source order. Each rule records its selectors, declarations and media prelude."""
+    text = _CSS_COMMENT.sub("", text)
+    rules: list[dict] = []
+
+    def read_blocks(chunk: str, media: str | None) -> None:
+        pos = 0
+        while pos < len(chunk):
+            brace = chunk.find("{", pos)
+            if brace < 0:
+                return
+            prelude = chunk[pos:brace].strip()
+            depth, end = 1, brace + 1
+            while end < len(chunk) and depth:
+                depth += {"{": 1, "}": -1}.get(chunk[end], 0)
+                end += 1
+            body = chunk[brace + 1:end - 1]
+            if prelude.startswith("@media"):
+                read_blocks(body, prelude)
+            elif not prelude.startswith("@"):
+                decls = {}
+                for part in body.split(";"):
+                    if ":" in part:
+                        key, value = part.split(":", 1)
+                        decls[key.strip().lower()] = value.strip()
+                rules.append({"order": len(rules), "media": media, "selectors": [p.strip() for p in prelude.split(",")], "decls": decls})
+            pos = end
+
+    read_blocks(text, None)
+    return rules
+
+
+def audit_css_reservations(root: Path) -> list[str]:
+    """Reserved heights must exist in a base rule, and no media override of them may precede that rule."""
+    path = root / "docs" / "styles.css"
+    if not path.is_file():
+        return []
+    try:
+        rules = _css_rules(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return ["docs/styles.css: unreadable"]
+    errors: list[str] = []
+    for selector in RESERVED_HEIGHT_SELECTORS:
+        base = [r["order"] for r in rules if r["media"] is None and selector in r["selectors"] and "min-height" in r["decls"]]
+        if not base:
+            errors.append("docs/styles.css: %s has no base min-height reservation" % selector)
+            continue
+        for r in rules:
+            if r["media"] is not None and selector in r["selectors"] and "min-height" in r["decls"] and r["order"] < max(base):
+                errors.append("docs/styles.css: %s min-height in %s comes before its base rule and never applies" % (selector, r["media"]))
+    return errors
+
+
+_WF_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
+_WF_NEEDS_REF = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+_WF_BACKSLASH_OPENER = re.compile(r"\\\$\{\{")
+
+
+def audit_workflows(root: Path) -> list[str]:
+    """Static check of workflow files: no backslash before an expression opener, needs outputs are declared."""
+    folder = root / ".github" / "workflows"
+    if not folder.is_dir():
+        return []
+    errors: list[str] = []
+    for path in sorted(list(folder.glob("*.yml")) + list(folder.glob("*.yaml"))):
+        rel = path.relative_to(root).as_posix()
+        try:
+            lines = path.read_text(encoding="utf-8").split("\n")
+        except (OSError, UnicodeDecodeError):
+            errors.append("%s: unreadable" % rel)
+            continue
+        outputs: dict[str, set] = {}
+        job, in_jobs, in_outputs = None, False, False
+        for line in lines:
+            if re.match(r"^jobs:\s*$", line):
+                in_jobs, job, in_outputs = True, None, False
+                continue
+            if in_jobs and re.match(r"^\S", line):
+                in_jobs = False
+            match = _WF_JOB.match(line) if in_jobs else None
+            if match:
+                job, in_outputs = match.group(1), False
+                outputs[job] = set()
+                continue
+            if job and re.match(r"^    outputs:\s*$", line):
+                in_outputs = True
+                continue
+            if job and in_outputs:
+                key = re.match(r"^      ([A-Za-z0-9_-]+):", line)
+                if key:
+                    outputs[job].add(key.group(1))
+                    continue
+                if line.strip():
+                    in_outputs = False
+        for number, line in enumerate(lines, 1):
+            if _WF_BACKSLASH_OPENER.search(line):
+                errors.append("%s:%d: backslash before expression opener" % (rel, number))
+            for ref_job, ref_key in _WF_NEEDS_REF.findall(line):
+                if ref_job not in outputs:
+                    errors.append("%s:%d: needs.%s refers to no job in this file" % (rel, number, ref_job))
+                elif ref_key not in outputs[ref_job]:
+                    errors.append("%s:%d: job %s declares no output %s" % (rel, number, ref_job, ref_key))
+    return errors
+
+
 def check_text_hygiene(root: Path) -> tuple[int, list[str]]:
     checked = 0
     errors: list[str] = []
@@ -511,6 +624,8 @@ def main() -> int:
     errors.extend(audit_mcp(root))
     errors.extend(audit_skills(root))
     errors.extend(audit_docs(root))
+    errors.extend(audit_css_reservations(root))
+    errors.extend(audit_workflows(root))
     checked, hygiene = check_text_hygiene(root)
     errors.extend(hygiene)
     report = {

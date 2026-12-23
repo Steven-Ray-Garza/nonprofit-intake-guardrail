@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Zero-network synthetic demo of a fail-closed intake guardrail: gate pipeline, privacy firewall matrix and egress verifier. No real client data.">
 <meta name="referrer" content="no-referrer">
 <title>Glass-Box Intake Guardrail Simulator</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -35,7 +36,14 @@
 </header>
 
 <section class="strip" aria-labelledby="h-strip">
+<div class="strip-head">
 <h2 id="h-strip" class="strip-title">Synthetic scenarios</h2>
+<div class="mode"><label for="f-mode">Mode</label>
+<select id="f-mode">
+<option value="MODE_COMMIT">MODE_COMMIT</option>
+<option value="MODE_EXPLORATORY">MODE_EXPLORATORY</option>
+</select></div>
+</div>
 <div class="presets" id="presets" role="group" aria-label="Synthetic presets"></div>
 <p class="strip-note">Each dot shows that preset's outcome at the current clock and mode. The exit code is printed on every button, so color is never the only signal.</p>
 </section>
@@ -89,15 +97,9 @@
 </div>
 
 <details class="drawer">
-<summary>Mode, clock and salt</summary>
+<summary>Clock and salt</summary>
 <div class="fgrid">
-<div class="fld"><label for="f-mode">Mode</label>
-<select id="f-mode">
-<option value="MODE_COMMIT">MODE_COMMIT</option>
-<option value="MODE_EXPLORATORY">MODE_EXPLORATORY</option>
-</select></div>
-
-<div class="fld"><label for="f-salt">Anonymous-id salt (optional, mirrors INTAKE_ANON_SALT)</label>
+<div class="fld wide"><label for="f-salt">Anonymous-id salt (optional, mirrors INTAKE_ANON_SALT)</label>
 <input id="f-salt" type="text" autocomplete="off" spellcheck="false"></div>
 
 <div class="fld wide"><label for="f-now">Clock (UTC, ISO 8601)</label>
@@ -109,8 +111,9 @@
 </details>
 
 <h3>CSV export</h3>
-<div class="drop" id="drop" tabindex="0" role="button" aria-label="Drop a CSV file here or press Enter to choose one">
+<div class="drop" id="drop">
 <p>Drop a CSV here, or choose a file. It is read in memory and never uploaded.</p>
+<label for="f-csv">CSV file</label>
 <input id="f-csv" type="file" accept=".csv,text/csv">
 </div>
 <div id="csv-summary" class="csv" aria-live="polite"></div>

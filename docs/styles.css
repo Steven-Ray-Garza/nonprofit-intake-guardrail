@@ -60,7 +60,11 @@ h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
 
 /* Scenario strip */
 .strip { max-width: 1500px; margin: 0 auto; padding: 0.4rem 1rem 0.2rem; }
-.strip-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 0.3rem; }
+.strip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 0.75rem; margin: 0 0 0.3rem; }
+.strip-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0; }
+.mode { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.mode label { margin: 0; white-space: nowrap; }
+.mode select { width: auto; max-width: 100%; }
 .strip-note { margin: 0.25rem 0 0; font-size: 0.78rem; color: var(--muted); }
 .presets { display: flex; flex-wrap: wrap; gap: 0.4rem; min-height: 2.1rem; align-content: flex-start; }
 /* Reserve the rows the injected scenario buttons will occupy, so first paint does not shift. */
@@ -95,7 +99,6 @@ button.preset[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 
 }
 @media (max-width: 1240px) {
   .panes { grid-template-columns: minmax(0, 1fr); }
-  .tablewrap { min-height: 33.5rem; }
 }
 .pane {
   min-width: 0;
@@ -161,7 +164,7 @@ button:disabled, button:disabled:hover {
   padding: 0.5rem 0.6rem; border: 2px solid var(--ink); border-radius: var(--radius);
   min-width: 0; overflow-wrap: anywhere;
 }
-.zone-none { background: var(--card); color: var(--ink); border-color: var(--border-strong); }
+.zone-none { background: var(--canvas); color: var(--muted); border-color: var(--border); border-style: dashed; font-weight: 600; }
 .zone-green { background: var(--pass-bg); color: var(--pass-fg); border-color: var(--pass-line); }
 .zone-yellow { background: var(--hold-bg); color: var(--hold-fg); border-color: var(--hold-line); }
 .zone-red { background: var(--crisis-bg); color: var(--crisis-fg); border-color: var(--crisis-line); }
