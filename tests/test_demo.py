@@ -216,7 +216,7 @@ class TestSafetyAudit(unittest.TestCase):
         html_ids = set(found)
         self.assertEqual(len(found), len(html_ids), "duplicate id in index.html")
         used = set(re.findall(r'\$\(\s*"([^"]+)"\s*\)', app)) | set(re.findall(r'setText\(\s*"([^"]+)"', app))
-        for group in re.findall(r'\[((?:\s*"[^"]+"\s*,?)+)\]\.forEach', app):
+        for group in re.findall(r'\[\s*("[^"]+"(?:\s*,\s*"[^"]+")*)\s*(?:,\s*)?\]\.forEach', app):
             used |= set(re.findall(r'"([^"]+)"', group))
         self.assertGreater(len(used), 30)
         self.assertEqual(sorted(used - html_ids), [])
