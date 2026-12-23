@@ -264,6 +264,58 @@ class TestSafetyAudit(unittest.TestCase):
                 errors = sc.audit_docs(root)
                 self.assertTrue(any(e.startswith("docs/favicon.svg") for e in errors), (name, errors))
 
+    def test_09_css_reservation_audit(self):
+        self.assertEqual(sc.audit_css_reservations(ROOT), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(sc.audit_css_reservations(root), [])
+            (root / "docs").mkdir()
+            base = "".join("%s { min-height: 2rem; }\n" % s for s in sc.RESERVED_HEIGHT_SELECTORS)
+            cases = {
+                "complete": (base, 0),
+                "override_after_base": (base + "@media (max-width: 900px) { .tablewrap { min-height: 1rem; } }\n", 0),
+                "missing_reservation": (base.replace(".pipe { min-height: 2rem; }\n", ""), 1),
+                "override_before_base": ("@media (max-width: 900px) { .tablewrap { min-height: 1rem; } }\n" + base, 1),
+            }
+            for name, (css, expected) in cases.items():
+                (root / "docs" / "styles.css").write_text(css)
+                errors = sc.audit_css_reservations(root)
+                self.assertEqual(len(errors), expected, (name, errors))
+
+    def test_10_workflow_audit(self):
+        self.assertEqual(sc.audit_workflows(ROOT), [])
+        good = (
+            "jobs:\n  build:\n    outputs:\n      artifact: ${{ steps.name.outputs.artifact }}\n    steps:\n      - run: echo\n"
+            "  deploy:\n    needs: build\n    steps:\n      - run: echo ${{ needs.build.outputs.artifact }}\n"
+        )
+        cases = {
+            "good": (good, 0),
+            "undeclared_output": (good.replace("needs.build.outputs.artifact", "needs.build.outputs.other"), 1),
+            "unknown_job": (good.replace("needs.build.outputs", "needs.ghost.outputs"), 1),
+            "backslash_opener": (good + "      - run: echo \\${{ github.run_id }}\n", 1),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(sc.audit_workflows(root), [])
+            folder = root / ".github" / "workflows"
+            folder.mkdir(parents=True)
+            for name, (text, expected) in cases.items():
+                (folder / "t.yml").write_text(text)
+                errors = sc.audit_workflows(root)
+                self.assertEqual(len(errors), expected, (name, errors))
+
+    def test_11_drop_zone_label_and_visible_mode(self):
+        index = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        app = (ROOT / "docs" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('<div class="drop" id="drop">', index)
+        self.assertNotIn('role="button"', index)
+        self.assertIn('<label for="f-csv">', index)
+        self.assertNotIn('drop.addEventListener("keydown"', app)
+        self.assertLess(index.index('id="f-mode"'), index.index('<details class="drawer">'))
+        meta = re.search(r'<meta name="description" content="([^"]+)">', index)
+        self.assertIsNotNone(meta)
+        self.assertTrue(meta.group(1).isascii() and 40 <= len(meta.group(1)) <= 160)
+
 
 class TestSamples(unittest.TestCase):
     def sample(self, name, *args):
