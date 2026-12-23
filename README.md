@@ -123,4 +123,4 @@ safety_check.py   repository-wide static audit, standard library only
 
 ## Contributing and security
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [SECURITY.md](SECURITY.md) to report a vulnerability. Licensed under Apache-2.0 (see [LICENSE](LICENSE)). The license text has no copyright holder line yet; the repository owner should set one.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [SECURITY.md](SECURITY.md) to report a vulnerability. Copyright 2026 Steven Ray Garza. Licensed under Apache-2.0 (see [LICENSE](LICENSE)).
