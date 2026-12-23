@@ -680,9 +680,6 @@
       drop.className = "drop";
       readCsvFile(e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files[0] : null);
     });
-    drop.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("f-csv").click(); }
-    });
     $("b-hall").addEventListener("click", function () { $("v-draft").value = HALLUCINATED; runVerifier(); });
     $("b-good").addEventListener("click", function () { $("v-draft").value = compliantDraft(); runVerifier(); });
     $("b-clear").addEventListener("click", function () { $("v-draft").value = ""; $("v-brief").value = ""; runVerifier(); });
